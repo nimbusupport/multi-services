@@ -388,6 +388,9 @@ TICKETS_ONLY_ALLOWED_PAGES = {"support_tickets", "pais_tickets", "hot_tickets", 
 ACCESS_LEVEL_READ_ONLY = "read_only"
 ACCESS_LEVEL_READ_WRITE = "read_write"
 ACCESS_LEVEL_TOKEN_PREFIX = "access:"
+# Store permission metadata in the existing array for profiles using the legacy role constraint.
+EXPLICIT_PAGES_TOKEN = "pages:explicit"
+LIMITED_ADMIN_TOKEN = "role:admin_no_user_management"
 ROOT_ADMIN_LOCALS = {"admin", "isaac", "zura"}
 LOGIN_USER_OVERRIDES = {
     "business.support@hot.net.il": {
@@ -1223,11 +1226,18 @@ def normalize_allowed_pages(values):
         mapped = LEGACY_ALLOWED_PAGE_ALIASES.get(raw, raw)
         if mapped in FULL_ACCESS_PAGES:
             normalized.add(mapped)
-    if not normalized:
-        return []
-    if {"features_report", "features_status"}.issubset(normalized):
-        normalized.add("tickets_monthly_report")
     return sorted(normalized)
+
+
+def normalize_stored_allowed_pages(values):
+    pages = normalize_allowed_pages(values)
+    if (
+        EXPLICIT_PAGES_TOKEN not in (values or [])
+        and {"features_report", "features_status"}.issubset(pages)
+        and "tickets_monthly_report" not in pages
+    ):
+        return sorted(pages + ["tickets_monthly_report"])
+    return pages
 
 
 def normalize_access_level(value):
@@ -1251,9 +1261,18 @@ def access_level_from_allowed_pages(values):
     return ACCESS_LEVEL_READ_WRITE
 
 
-def build_allowed_pages_payload(values, access_level=None):
-    normalized_pages = normalize_allowed_pages(values)
-    return sorted(set(normalized_pages + [access_level_token(access_level)]))
+def build_allowed_pages_payload(pages, access_level, role):
+    metadata = [EXPLICIT_PAGES_TOKEN, access_level_token(access_level)]
+    if role == "admin_no_user_management":
+        metadata.append(LIMITED_ADMIN_TOKEN)
+    return sorted(pages + metadata)
+
+
+def selected_user_management_pages(values, role):
+    pages = normalize_allowed_pages(values) if values else []
+    if role == "admin_no_user_management":
+        pages = [page for page in pages if page != "user_management"]
+    return pages
 
 
 def allowed_pages_for_role(role):
@@ -2239,9 +2258,14 @@ def user_password_is_valid(password):
 
 def normalize_user_profile_row(row):
     row = dict(row or {})
-    allowed_pages = normalize_allowed_pages(row.get("allowed_pages"))
-    access_level = access_level_from_allowed_pages(row.get("allowed_pages"))
-    role = effective_user_role(row.get("role"), allowed_pages)
+    stored_pages = row.get("allowed_pages")
+    allowed_pages = normalize_stored_allowed_pages(stored_pages)
+    access_level = access_level_from_allowed_pages(stored_pages)
+    role = (row.get("role") or "user").strip().lower()
+    if role == "admin" and LIMITED_ADMIN_TOKEN in (stored_pages or []):
+        role = "admin_no_user_management"
+    elif EXPLICIT_PAGES_TOKEN not in (stored_pages or []):
+        role = effective_user_role(role, allowed_pages)
     return {
         "id": (row.get("id") or "").strip(),
         "email": (row.get("email") or "").strip().lower(),
@@ -2628,11 +2652,9 @@ def update_user_management_profile(user_id, email, full_name, role, group_code, 
     if role not in {"admin", "admin_no_user_management", "user", "tickets_only", "hot_submitter", "assigned_technician", "external_technician"}:
         raise ValueError("תפקיד לא תקין")
 
-    allowed_pages = normalize_allowed_pages(allowed_pages)
+    allowed_pages = selected_user_management_pages(allowed_pages, role)
     access_level = normalize_access_level(access_level)
     landing_page = normalize_landing_page(landing_page, allowed_pages)
-    if role == "admin_no_user_management":
-        allowed_pages = allowed_pages_for_role(role)
     persisted_role = persisted_user_role(role, allowed_pages)
     if not allowed_pages:
         raise ValueError("יש לבחור לפחות עמוד מורשה אחד")
@@ -2654,7 +2676,7 @@ def update_user_management_profile(user_id, email, full_name, role, group_code, 
         },
     )
 
-    _supabase_request(
+    response = _supabase_request(
         "PATCH",
         supabase_users_table_name(),
         params={"id": f"eq.{normalized_user_id}"},
@@ -2663,43 +2685,27 @@ def update_user_management_profile(user_id, email, full_name, role, group_code, 
             "full_name": full_name,
             "role": persisted_role,
             "group_code": group_code,
-            "allowed_pages": build_allowed_pages_payload(allowed_pages, access_level),
+            "allowed_pages": build_allowed_pages_payload(allowed_pages, access_level, role),
             "landing_page": landing_page,
             "scope_type": scope_type or None,
             "scope_value": scope_value or None,
         },
-        prefer="return=minimal",
+        prefer="return=representation",
     )
+    rows = response.json() or []
+    if not rows:
+        raise ValueError("המשתמש לא נמצא")
 
     if normalized_email != (profile.get("email") or "").strip().lower():
         revoke_open_user_invites(normalized_user_id)
 
-    return get_user_profile_by_id(normalized_user_id) or normalize_user_profile_row({
-        "id": normalized_user_id,
-        "email": normalized_email,
-        "full_name": full_name,
-        "role": role,
-        "group_code": group_code,
-        "allowed_pages": allowed_pages,
-        "access_level": access_level,
-        "landing_page": landing_page,
-        "scope_type": scope_type or "",
-        "scope_value": scope_value or "",
-        "active": profile.get("active", True),
-        "invited_at": profile.get("invited_at") or "",
-        "onboarded_at": profile.get("onboarded_at") or "",
-        "last_login_at": profile.get("last_login_at") or "",
-        "created_at": profile.get("created_at") or "",
-        "updated_at": profile.get("updated_at") or "",
-    })
+    return normalize_user_profile_row(rows[0])
 
 def create_or_refresh_user_invite(email, full_name, role, group_code, allowed_pages, landing_page, scope_type, scope_value, access_level):
     normalized_email = (email or "").strip().lower()
-    allowed_pages = normalize_allowed_pages(allowed_pages)
+    allowed_pages = selected_user_management_pages(allowed_pages, role)
     access_level = normalize_access_level(access_level)
     landing_page = normalize_landing_page(landing_page, allowed_pages)
-    if role == "admin_no_user_management":
-        allowed_pages = allowed_pages_for_role(role)
     persisted_role = persisted_user_role(role, allowed_pages)
     if not full_name:
         raise ValueError("Full name is required")
@@ -2724,7 +2730,7 @@ def create_or_refresh_user_invite(email, full_name, role, group_code, allowed_pa
                 "full_name": full_name,
                 "role": persisted_role,
                 "group_code": group_code,
-                "allowed_pages": build_allowed_pages_payload(allowed_pages, access_level),
+                "allowed_pages": build_allowed_pages_payload(allowed_pages, access_level, role),
                 "landing_page": landing_page,
                 "scope_type": scope_type or None,
                 "scope_value": scope_value or None,
@@ -2765,7 +2771,7 @@ def create_or_refresh_user_invite(email, full_name, role, group_code, allowed_pa
                 "full_name": full_name,
                 "role": persisted_role,
                 "group_code": group_code,
-                "allowed_pages": build_allowed_pages_payload(allowed_pages, access_level),
+                "allowed_pages": build_allowed_pages_payload(allowed_pages, access_level, role),
                 "landing_page": landing_page,
                 "scope_type": scope_type or None,
                 "scope_value": scope_value or None,
@@ -6004,7 +6010,7 @@ def _supabase_login_user(username):
     if not rows:
         return None
     row = rows[0]
-    allowed_pages = normalize_allowed_pages(row.get("allowed_pages"))
+    allowed_pages = normalize_stored_allowed_pages(row.get("allowed_pages"))
     role = effective_user_role(row.get("role"), allowed_pages)
     return {
         "email": (row.get("email") or "").strip().lower(),
@@ -7707,7 +7713,8 @@ def pdf_paragraph(value, style, rtl=False, latin_font_name=None, hebrew_font_nam
     return Paragraph(xml_escape(text).replace("\n", "<br/>"), paragraph_style)
 
 
-def build_pdf_buffer(title, metadata_rows, headers, rows, rtl_columns=None, emphasis_columns=None, emphasis_meta_labels=None):
+def build_pdf_buffer(title, metadata_rows, headers, rows, rtl_columns=None, emphasis_columns=None,
+                     emphasis_meta_labels=None, *, pagesize=A4, column_widths=None):
     rtl_columns = set(rtl_columns or [])
     emphasis_columns = set(emphasis_columns or [])
     emphasis_meta_labels = {str(label) for label in (emphasis_meta_labels or [])}
@@ -7785,7 +7792,7 @@ def build_pdf_buffer(title, metadata_rows, headers, rows, rtl_columns=None, emph
 
     doc = SimpleDocTemplate(
         buffer,
-        pagesize=A4,
+        pagesize=pagesize,
         rightMargin=14 * mm,
         leftMargin=14 * mm,
         topMargin=14 * mm,
@@ -7827,7 +7834,7 @@ def build_pdf_buffer(title, metadata_rows, headers, rows, rtl_columns=None, emph
             for index, value in enumerate(row)
         ])
 
-    table = Table(table_data, repeatRows=1, hAlign="RIGHT")
+    table = Table(table_data, colWidths=column_widths, repeatRows=1, hAlign="RIGHT")
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1d4f91")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -8149,9 +8156,7 @@ def user_management_invite():
     scope_type = (payload.get("scope_type") or "").strip()
     scope_value = (payload.get("scope_value") or "").strip()
     access_level = normalize_access_level(payload.get("access_level"))
-    allowed_pages = normalize_allowed_pages(payload.get("allowed_pages"))
-    if role == "admin_no_user_management":
-        allowed_pages = allowed_pages_for_role(role)
+    allowed_pages = selected_user_management_pages(payload.get("allowed_pages"), role)
 
     if role not in {"admin", "admin_no_user_management", "user", "tickets_only", "hot_submitter", "assigned_technician", "external_technician"}:
         return jsonify({"ok": False, "message": "תפקיד לא תקין"}), 400
@@ -8408,6 +8413,83 @@ def tickets_monthly_report_data():
     month_value = (request.args.get("month") or "").strip()
     report = build_ticket_monthly_report(month_value)
     return jsonify({"ok": True, "report": report})
+
+
+@app.route("/tickets-monthly-report-export")
+def tickets_monthly_report_export():
+    if not session.get("logged_in"):
+        return redirect(url_for("login"))
+    if not user_can_access_page("tickets_monthly_report"):
+        return redirect(first_allowed_route())
+
+    export_format = request.args.get("format", "pdf")
+    board = request.args.get("board", "all")
+    metric = request.args.get("metric", "all")
+    metric_labels = {
+        "all": "כל הקריאות",
+        "coordinated": "קריאות מתואמות",
+        "coordination": "ממתין לתיאום",
+        "open": "קריאות פתוחות",
+    }
+    if (
+        export_format not in {"pdf", "csv"}
+        or board not in ("all", *TICKET_MONTHLY_REPORT_BOARD_SLUGS)
+        or metric not in metric_labels
+    ):
+        return api_error("אפשרויות יצוא לא תקינות", 400, "invalid_export_options")
+
+    report = build_ticket_monthly_report(request.args.get("month", ""))
+    metric_matches = {
+        "all": lambda row: True,
+        "coordinated": lambda row: row["was_coordinated"],
+        "coordination": lambda row: row["status"] in {*COORDINATION_PENDING_ALIASES, "ממתין"},
+        "open": lambda row: row["status"] not in {"תואם", "בוצע", "נכשל", "Done"},
+    }[metric]
+    rows = [
+        [
+            row["board_name"],
+            row["reference_number"] or row["ticket_id"] or "-",
+            row["business_name"] or "-",
+            row["secondary_value"] or "-",
+            row["coordinated_worker"] or row["assigned_to"] or "-",
+            " | ".join(filter(None, (row["visit_date"], row["visit_hours"]))) or "-",
+            row["created_at_display"] or "-",
+        ]
+        for row in report["all_tickets"]
+        if (board == "all" or row["board_slug"] == board) and metric_matches(row)
+    ]
+    headers = ["מקור", "מספר קריאה", "בית עסק / לקוח", "כתובת העסק", "טכנאי מתואם", "מועד ביקור", "נוצר"]
+    filename = f"service-tickets-{report['month']}-{board}-{metric}.{export_format}"
+
+    if export_format == "csv":
+        csv_text = io.StringIO(newline="")
+        writer = csv.writer(csv_text)
+        writer.writerow(headers)
+        for row in rows:
+            writer.writerow([
+                f"'{value}" if value != "-" and value.lstrip().startswith(("=", "+", "-", "@")) else value
+                for value in row
+            ])
+        output = io.BytesIO(csv_text.getvalue().encode("utf-8-sig"))
+        mimetype = "text/csv"
+    else:
+        output = build_pdf_buffer(
+            title='דו"ח קריאות שירות חודשי',
+            metadata_rows=[
+                ("חודש", report["month_display"]),
+                ("מקור", "הכל" if board == "all" else get_ticket_board(board)["name"]),
+                ("תצוגה", metric_labels[metric]),
+                ("תוצאות", str(len(rows))),
+            ],
+            headers=headers[::-1],
+            rows=[row[::-1] for row in rows] or [["", "", "", "אין רשומות ליצוא", "", "", ""]],
+            rtl_columns=range(len(headers)),
+            pagesize=A4[::-1],
+            column_widths=[width * mm for width in (33, 36, 31, 53, 44, 32, 30)],
+        )
+        mimetype = "application/pdf"
+
+    return send_file(output, mimetype=mimetype, as_attachment=True, download_name=filename)
 
 
 @app.route("/portals")

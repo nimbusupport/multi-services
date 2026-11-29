@@ -238,7 +238,8 @@ body.tickets-monthly-report-page {
   font-weight: 700;
 }
 
-.toolbar-group input {
+.toolbar-group input,
+.report-export-controls select {
   min-height: 44px;
   padding: 0 14px;
   border-radius: 14px;
@@ -248,7 +249,8 @@ body.tickets-monthly-report-page {
   font: inherit;
 }
 
-#monthly-report-month {
+#monthly-report-month,
+.report-export-controls select {
   color-scheme: dark;
 }
 
@@ -411,6 +413,7 @@ body.tickets-monthly-report-page {
 .active-filter-strip {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 16px;
   padding: 12px 14px;
@@ -428,6 +431,19 @@ body.tickets-monthly-report-page {
 .active-filter-strip strong {
   font-size: 14px;
   color: #eff7ff;
+}
+
+.report-export-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.report-export-controls .toolbar-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+  transform: none;
 }
 
 .monthly-trend-chart {

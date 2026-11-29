@@ -1,5 +1,6 @@
 import importlib
 import copy
+import csv
 import io
 import json
 import os
@@ -2422,8 +2423,64 @@ class SupportTicketsTestCase(unittest.TestCase):
         self.assertIn("hot_tickets", normalized)
 
     def test_normalize_allowed_pages_backfills_monthly_report_for_legacy_report_users(self):
-        normalized = self.app_module.normalize_allowed_pages(["features_report", "features_status"])
+        normalized = self.app_module.normalize_stored_allowed_pages(["features_report", "features_status"])
         self.assertIn("tickets_monthly_report", normalized)
+
+    def test_user_management_saves_selected_permissions_and_reads_them_back(self):
+        profile = {
+            "id": "profile-id",
+            "email": "edited@example.com",
+            "full_name": "Edited User",
+            "role": "admin",
+            "allowed_pages": self.app_module.allowed_pages_for_role("admin_no_user_management"),
+        }
+
+        def request_profiles(method, table, *, params, json_body=None, prefer=None):
+            self.assertEqual(table, self.app_module.supabase_users_table_name())
+            if method == "PATCH":
+                self.assertEqual(params["id"], "eq.profile-id")
+                self.assertEqual(prefer, "return=representation")
+                profile.update(json_body)
+            return types.SimpleNamespace(json=lambda: [dict(profile)])
+
+        with self.client.session_transaction() as session:
+            session.update(logged_in=True, username="admin@nimbusip.com", role="admin")
+
+        with (
+            patch.object(self.app_module, "supabase_users_enabled", return_value=True),
+            patch.object(self.app_module, "_supabase_request", side_effect=request_profiles),
+            patch.object(self.app_module, "update_supabase_auth_user") as update_auth_user,
+            patch.object(self.app_module, "list_user_groups", return_value=[]),
+        ):
+            payload = {
+                "email": profile["email"],
+                "full_name": profile["full_name"],
+                "role": "admin_no_user_management",
+                "allowed_pages": ["features_report", "features_status"],
+                "landing_page": "/dashboard-reports",
+                "access_level": "read_only",
+            }
+            for pages in (
+                ["features_report", "features_status"],
+                ["features_report", "features_status", "support_tickets"],
+            ):
+                with self.subTest(pages=pages):
+                    payload["allowed_pages"] = pages
+                    saved = self.client.post("/user-management/profile-id/update", json=payload)
+                    self.assertEqual(saved.status_code, 200, saved.get_json())
+                    reloaded = self.client.get("/user-management-data")
+                    self.assertEqual(reloaded.status_code, 200)
+                    user = reloaded.get_json()["users"][0]
+                    self.assertEqual(saved.get_json()["user"], user)
+                    self.assertEqual(user["allowed_pages"], pages)
+                    self.assertEqual(user["role"], "admin_no_user_management")
+                    self.assertEqual(user["landing_page"], "/dashboard-reports")
+                    self.assertEqual(user["access_level"], "read_only")
+            self.assertEqual(update_auth_user.call_args.args[0], profile["id"])
+
+            payload["allowed_pages"] = []
+            rejected = self.client.post("/user-management/profile-id/update", json=payload)
+            self.assertEqual(rejected.status_code, 400)
 
     def test_admin_without_user_management_role_keeps_admin_access_but_hides_user_management_page(self):
         pages = self.app_module.allowed_pages_for_role("admin_no_user_management")
@@ -2690,6 +2747,57 @@ class SupportTicketsTestCase(unittest.TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response.headers["Location"].endswith("/features-report"))
+
+    def test_monthly_report_exports_filtered_rows_with_hebrew_headings(self):
+        tickets = [
+            {
+                "id": index,
+                "board_slug": board,
+                "status": status,
+                "created_at": f"2026-{month}-05T09:00:00+02:00",
+                "created_at_display": f"05/{month}/2026 09:00",
+                "details": {
+                    "terminal_number": f"200{index}",
+                    "business_name": name,
+                    "address": "רחוב הרצל 7, תל אביב",
+                    "coordinated_worker": "אסף",
+                    "visit_date": "2026-11-08",
+                    "visit_hour_from": "10:00",
+                },
+            }
+            for index, (board, month, status, name) in enumerate([
+                ("pais", "11", "בוצע", "קפה & מאפה"),
+                ("pais", "11", "ממתין לתיאום", "ממתינים"),
+                ("support", "11", "תואם", "לוח אחר"),
+                ("pais", "10", "תואם", "חודש אחר"),
+            ], start=1)
+        ]
+        params = "month=2026-11&board=pais&metric=coordinated"
+        url = f"/tickets-monthly-report-export?{params}"
+
+        self.login("admin@nimbusip.com")
+        with patch.object(self.app_module, "load_support_tickets", return_value=tickets):
+            response = self.client.get(f"{url}&format=csv")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.mimetype, "text/csv")
+            self.assertIn("service-tickets-2026-11-pais-coordinated.csv", response.headers["Content-Disposition"])
+            self.assertTrue(response.data.startswith(b"\xef\xbb\xbf"))
+            header, row = list(csv.reader(io.StringIO(response.data.decode("utf-8-sig"))))
+            self.assertEqual(header, ["מקור", "מספר קריאה", "בית עסק / לקוח", "כתובת העסק", "טכנאי מתואם", "מועד ביקור", "נוצר"])
+            self.assertEqual(row[1:], ["2001", "קפה & מאפה", "רחוב הרצל 7, תל אביב", "אסף", "2026-11-08 | 10:00", "05/11/2026 09:00"])
+
+            with patch.object(self.app_module, "build_pdf_buffer", wraps=self.app_module.build_pdf_buffer) as build_pdf:
+                response = self.client.get(f"{url}&format=pdf")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.mimetype, "application/pdf")
+                self.assertIn("service-tickets-2026-11-pais-coordinated.pdf", response.headers["Content-Disposition"])
+                self.assertTrue(response.data.startswith(b"%PDF"))
+                self.assertEqual(build_pdf.call_args.kwargs["headers"], header[::-1])
+                self.assertEqual(build_pdf.call_args.kwargs["rows"], [row[::-1]])
+
+        with self.client.session_transaction() as session:
+            session.update(logged_in=True, username="reports@example.com", allowed_pages=["features_report"], role="user")
+        self.assertEqual(self.client.get(url).status_code, 302)
 
     def test_limited_ticket_user_can_only_access_ticket_pages(self):
         response = self.login("nastya@nimbusip.com", "tygeydfuyw5t3g")

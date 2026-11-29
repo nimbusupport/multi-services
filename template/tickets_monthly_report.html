@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap">
   <link rel="stylesheet" href="/home.css">
-  <link rel="stylesheet" href="/tickets_monthly_report.css?v=20261112-4">
+  <link rel="stylesheet" href="/tickets_monthly_report.css?v=20261129-1">
 </head>
 <body class="dashboard-page tickets-monthly-report-page">
   {% set active_nav = "report" %}
@@ -137,6 +137,17 @@
       <div class="active-filter-strip">
         <span class="active-filter-label">תצוגה פעילה</span>
         <strong id="active-filter-summary">כללי • כל הקריאות</strong>
+        <div class="report-export-controls">
+          <select id="monthly-report-export-format" aria-label="סוג קובץ ליצוא">
+            <option value="pdf">PDF</option>
+            <option value="csv">CSV</option>
+          </select>
+          <button id="monthly-report-export" class="toolbar-btn" type="button"
+                  data-export-url="{{ url_for('tickets_monthly_report_export') }}" disabled>
+            <i class="fa-solid fa-file-arrow-down" aria-hidden="true"></i>
+            <span>יצוא</span>
+          </button>
+        </div>
       </div>
 
       <div class="coordinated-table-wrap">
@@ -162,6 +173,6 @@
   </main>
 
   <script src="/nav.js"></script>
-  <script src="/tickets_monthly_report.js?v=20261112-1"></script>
+  <script src="/tickets_monthly_report.js?v=20261129-1"></script>
 </body>
 </html>

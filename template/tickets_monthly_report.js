@@ -17,6 +17,8 @@ const coordinatedEmptyState = document.getElementById("coordinated-empty-state")
 const detailsTitle = document.getElementById("details-title");
 const detailsChipLabel = document.getElementById("details-chip-label");
 const activeFilterSummary = document.getElementById("active-filter-summary");
+const exportButton = document.getElementById("monthly-report-export");
+const exportFormat = document.getElementById("monthly-report-export-format");
 
 const BOARD_LABELS = {
   all: "הכל",
@@ -336,6 +338,7 @@ async function loadReport() {
       throw new Error(data.message || "אירעה שגיאה בטעינת הדוח");
     }
     renderReport(data.report || {});
+    exportButton.disabled = !activeReport.month;
     setMessage("");
   } catch (error) {
     setMessage(`שגיאה בטעינת הדוח: ${error.message}`, true);
@@ -347,6 +350,18 @@ async function loadReport() {
 monthInput.value = currentMonthValue();
 refreshButton.addEventListener("click", loadReport);
 monthInput.addEventListener("change", loadReport);
+exportButton.addEventListener("click", () => {
+  if (!activeReport?.month) {
+    return;
+  }
+  const params = new URLSearchParams({
+    month: activeReport.month,
+    board: activeBoardFilter,
+    metric: activeMetricFilter,
+    format: exportFormat.value,
+  });
+  window.location.assign(`${exportButton.dataset.exportUrl}?${params}`);
+});
 
 document.addEventListener("click", (event) => {
   const boardTrigger = event.target.closest("[data-board-filter]");

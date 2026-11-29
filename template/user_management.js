@@ -48,6 +48,7 @@ const PAGE_GROUPS = [
     title: "כללי",
     pages: [
       { key: "home", label: "בית" },
+      { key: "configuration", label: "הגדרות" },
       { key: "user_management", label: "ניהול משתמשים" },
     ],
   },
@@ -261,6 +262,7 @@ function landingOptionsForSelection(pageKeys) {
   if (selected.has("hot_tickets")) pushOption("/hot-kiryot-tickets");
   if (selected.has("nastia_tickets")) pushOption("/nastia-tickets");
   if (selected.has("user_management")) pushOption("/user-management");
+  if (selected.has("configuration")) pushOption("/configuration");
 
   return options.length ? options : [{ value: "", label: "בחרו הרשאות תחילה" }];
 }
@@ -334,8 +336,6 @@ function syncRoleBasedPermissions() {
     setAllPagesChecked(true);
   }
 
-  renderLandingOptions(isLimitedAdmin ? "/home" : landingPageSelect.value);
-
   const userManagementCheckbox = pagesHost.querySelector('input[value="user_management"]');
   if (userManagementCheckbox) {
     if (isLimitedAdmin) {
@@ -348,6 +348,8 @@ function syncRoleBasedPermissions() {
     }
   }
 
+  updatePagesSummary();
+  renderLandingOptions(landingPageSelect.value);
   lastSyncedRole = currentRole;
 }
 
