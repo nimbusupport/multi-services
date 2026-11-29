@@ -2766,7 +2766,7 @@ class SupportTicketsTestCase(unittest.TestCase):
                 },
             }
             for index, (board, month, status, name) in enumerate([
-                ("pais", "11", "בוצע", "קפה & מאפה"),
+                ("pais", "11", "בוצע", "קפה & מאפה ABC"),
                 ("pais", "11", "ממתין לתיאום", "ממתינים"),
                 ("support", "11", "תואם", "לוח אחר"),
                 ("pais", "10", "תואם", "חודש אחר"),
@@ -2784,7 +2784,7 @@ class SupportTicketsTestCase(unittest.TestCase):
             self.assertTrue(response.data.startswith(b"\xef\xbb\xbf"))
             header, row = list(csv.reader(io.StringIO(response.data.decode("utf-8-sig"))))
             self.assertEqual(header, ["מקור", "מספר קריאה", "בית עסק / לקוח", "כתובת העסק", "טכנאי מתואם", "מועד ביקור", "נוצר"])
-            self.assertEqual(row[1:], ["2001", "קפה & מאפה", "רחוב הרצל 7, תל אביב", "אסף", "2026-11-08 | 10:00", "05/11/2026 09:00"])
+            self.assertEqual(row[1:], ["2001", "קפה & מאפה ABC", "רחוב הרצל 7, תל אביב", "אסף", "2026-11-08 | 10:00", "05/11/2026 09:00"])
 
             with patch.object(self.app_module, "build_pdf_buffer", wraps=self.app_module.build_pdf_buffer) as build_pdf:
                 response = self.client.get(f"{url}&format=pdf")

@@ -281,7 +281,7 @@ PDF_FONT_CANDIDATES = {
     },
 }
 PDF_FONT_NAMES = {}
-HEBREW_TEXT_RE = re.compile(r"[\u0590-\u05FF]")
+HEBREW_TEXT_RE = re.compile(r"[\u0590-\u05FF]+")
 EMAIL_ADDRESS_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # Column mapping (1-based for gspread)
@@ -7702,15 +7702,20 @@ def format_rtl_pdf_text(value):
 
 def pdf_paragraph(value, style, rtl=False, latin_font_name=None, hebrew_font_name=None):
     text = format_rtl_pdf_text(value) if rtl else str(value or "-").replace("\r\n", "\n").strip() or "-"
+    markup = xml_escape(text)
     paragraph_style = style
     if latin_font_name and hebrew_font_name:
-        font_name = hebrew_font_name if HEBREW_TEXT_RE.search(str(value or "")) else latin_font_name
         paragraph_style = ParagraphStyle(
-            f"{style.name}{font_name}",
+            f"{style.name}{latin_font_name}",
             parent=style,
-            fontName=font_name,
+            fontName=latin_font_name,
         )
-    return Paragraph(xml_escape(text).replace("\n", "<br/>"), paragraph_style)
+        # The bundled Hebrew font has no Latin letters or digits.
+        markup = HEBREW_TEXT_RE.sub(
+            lambda match: f'<font name="{hebrew_font_name}">{match[0]}</font>',
+            markup,
+        )
+    return Paragraph(markup.replace("\n", "<br/>"), paragraph_style)
 
 
 def build_pdf_buffer(title, metadata_rows, headers, rows, rtl_columns=None, emphasis_columns=None,
