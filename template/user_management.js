@@ -61,6 +61,7 @@ const PAGE_GROUPS = [
       { key: "recording_storage", label: "אחסון הקלטות" },
       { key: "human_service", label: "מוקד אנושי" },
       { key: "record", label: "הקלטות פתיח" },
+      { key: "portals", label: "פורטל שירותי ענן" },
     ],
   },
   {
@@ -96,6 +97,7 @@ const LANDING_LABELS = {
   "/recording-storage": "אחסון הקלטות",
   "/human-service": "מוקד אנושי",
   "/record": "הקלטות פתיח",
+  "/portals": "פורטל שירותי ענן",
   "/support-tickets": "נימבוס",
   "/pais-tickets": "קריאות שירות פיס",
   "/hot-kiryot-tickets": "קריאות שירות הוט",
@@ -263,6 +265,7 @@ function landingOptionsForSelection(pageKeys) {
   if (selected.has("nastia_tickets")) pushOption("/nastia-tickets");
   if (selected.has("user_management")) pushOption("/user-management");
   if (selected.has("configuration")) pushOption("/configuration");
+  if (selected.has("portals")) pushOption("/portals");
 
   return options.length ? options : [{ value: "", label: "בחרו הרשאות תחילה" }];
 }

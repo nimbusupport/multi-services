@@ -360,6 +360,7 @@ VISIT_SLOT_START_HOUR = 9
 VISIT_SLOT_END_HOUR = 18
 FULL_ACCESS_PAGES = {
     "home",
+    "portals",
     "configuration",
     "sms",
     "bot",
@@ -390,6 +391,7 @@ ACCESS_LEVEL_READ_WRITE = "read_write"
 ACCESS_LEVEL_TOKEN_PREFIX = "access:"
 # Store permission metadata in the existing array for profiles using the legacy role constraint.
 EXPLICIT_PAGES_TOKEN = "pages:explicit"
+EXPLICIT_PORTAL_PERMISSION_TOKEN = "pages:portals_explicit"
 LIMITED_ADMIN_TOKEN = "role:admin_no_user_management"
 ROOT_ADMIN_LOCALS = {"admin", "isaac", "zura"}
 LOGIN_USER_OVERRIDES = {
@@ -1229,8 +1231,20 @@ def normalize_allowed_pages(values):
     return sorted(normalized)
 
 
-def normalize_stored_allowed_pages(values):
+def normalize_allowed_pages_with_legacy_portals(values):
     pages = normalize_allowed_pages(values)
+    # Older permission lists granted portal access through the home dashboard.
+    if (
+        "portals" not in pages
+        and EXPLICIT_PORTAL_PERMISSION_TOKEN not in (values or [])
+        and can_access_home_dashboard_for_allowed_pages(pages)
+    ):
+        return sorted(pages + ["portals"])
+    return pages
+
+
+def normalize_stored_allowed_pages(values):
+    pages = normalize_allowed_pages_with_legacy_portals(values)
     if (
         EXPLICIT_PAGES_TOKEN not in (values or [])
         and {"features_report", "features_status"}.issubset(pages)
@@ -1262,7 +1276,7 @@ def access_level_from_allowed_pages(values):
 
 
 def build_allowed_pages_payload(pages, access_level, role):
-    metadata = [EXPLICIT_PAGES_TOKEN, access_level_token(access_level)]
+    metadata = [EXPLICIT_PAGES_TOKEN, EXPLICIT_PORTAL_PERMISSION_TOKEN, access_level_token(access_level)]
     if role == "admin_no_user_management":
         metadata.append(LIMITED_ADMIN_TOKEN)
     return sorted(pages + metadata)
@@ -1320,7 +1334,7 @@ def current_user_is_root_admin():
 def allowed_pages_for_current_user():
     if current_user_is_root_admin():
         return set(FULL_ACCESS_PAGES)
-    return set(normalize_allowed_pages(session.get("allowed_pages")))
+    return set(normalize_allowed_pages_with_legacy_portals(session.get("allowed_pages")))
 
 
 def current_user_access_level():
@@ -1435,6 +1449,8 @@ def landing_page_options_for_allowed_pages(allowed_pages):
         options.append("/user-management")
     if "configuration" in allowed:
         options.append("/configuration")
+    if "portals" in allowed:
+        options.append("/portals")
     return list(dict.fromkeys(options))
 
 
@@ -1492,6 +1508,8 @@ def first_allowed_route():
         return url_for("hot_kiryot_tickets_page")
     if "configuration" in allowed:
         return url_for("configuration_page")
+    if "portals" in allowed:
+        return url_for("portals_page")
     return url_for("home")
 
 
@@ -1509,7 +1527,7 @@ def inject_navigation_permissions():
     single_ticket_key = ticket_keys[0] if len(ticket_keys) == 1 else ""
     return {
         "nav_can_access_home": can_access_home_dashboard() if session.get("logged_in") else False,
-        "nav_can_access_portals": can_access_home_dashboard() if session.get("logged_in") else False,
+        "nav_can_access_portals": "portals" in allowed,
         "nav_can_access_tickets": bool(allowed.intersection(TICKETS_ONLY_ALLOWED_PAGES)),
         "nav_tickets_route": first_ticket_route(allowed) if ticket_keys else url_for("support_tickets_page"),
         "nav_tickets_label": ticket_labels.get(single_ticket_key, "קריאות"),
@@ -1611,6 +1629,8 @@ def route_page_key(path):
         return "tickets_monthly_report"
     if normalized_path == "/dashboard-reports":
         return "dashboard_reports"
+    if normalized_path == "/portals":
+        return "portals"
     if normalized_path.startswith("/dashboard-data") or normalized_path in {
         "/home",
         "/dashboard-services",
@@ -7951,7 +7971,7 @@ def login():
             session["logged_in"] = True
             session["username"] = auth["username"]
             session["role"] = auth["role"]
-            session["allowed_pages"] = auth["allowed_pages"]
+            session["allowed_pages"] = [*auth["allowed_pages"], EXPLICIT_PORTAL_PERMISSION_TOKEN]
             session["access_level"] = auth.get("access_level") or ACCESS_LEVEL_READ_WRITE
             session["landing_page"] = auth.get("landing_page") or ""
             session["full_name"] = auth.get("full_name") or ""
@@ -8268,7 +8288,7 @@ def user_management_update(user_id):
     if session_username and session_username in {previous_email.strip().lower(), updated_email}:
         session["username"] = updated_email
         session["role"] = updated_profile.get("role") or "user"
-        session["allowed_pages"] = updated_profile.get("allowed_pages") or []
+        session["allowed_pages"] = [*(updated_profile.get("allowed_pages") or []), EXPLICIT_PORTAL_PERMISSION_TOKEN]
         session["access_level"] = updated_profile.get("access_level") or ACCESS_LEVEL_READ_WRITE
         session["landing_page"] = updated_profile.get("landing_page") or ""
         session["full_name"] = updated_profile.get("full_name") or ""
@@ -8502,8 +8522,6 @@ def portals_page():
 
     if not session.get("logged_in"):
         return redirect(url_for("login"))
-    if not user_can_access_page("home"):
-        return redirect(first_allowed_route())
 
     register_service_activity("dashboard")
     return render_template("portals.html", current_user=session.get("username", ""))

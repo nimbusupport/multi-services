@@ -2462,7 +2462,7 @@ class SupportTicketsTestCase(unittest.TestCase):
             }
             for pages in (
                 ["features_report", "features_status"],
-                ["features_report", "features_status", "support_tickets"],
+                ["features_report", "features_status", "portals", "support_tickets"],
             ):
                 with self.subTest(pages=pages):
                     payload["allowed_pages"] = pages
@@ -2481,6 +2481,35 @@ class SupportTicketsTestCase(unittest.TestCase):
             payload["allowed_pages"] = []
             rejected = self.client.post("/user-management/profile-id/update", json=payload)
             self.assertEqual(rejected.status_code, 400)
+
+    def test_portal_access_and_landing_work_without_home_dashboard(self):
+        with self.client.session_transaction() as session:
+            session.update(logged_in=True, username="portal-user@example.com", role="user",
+                           allowed_pages=["portals"], landing_page="/portals")
+
+        home_response = self.client.get("/home")
+        self.assertEqual(home_response.status_code, 302)
+        self.assertEqual(home_response.headers["Location"], "/portals")
+        self.assertEqual(self.client.get("/portals").status_code, 200)
+        self.assertEqual(self.app_module.landing_page_options_for_allowed_pages(["portals"]), ["/portals"])
+
+    def test_portal_permission_preserves_legacy_home_access_until_explicitly_removed(self):
+        legacy_pages = ["home", "sms", "support_tickets", self.app_module.EXPLICIT_PAGES_TOKEN]
+        stored_pages = self.app_module.build_allowed_pages_payload(
+            ["home", "sms", "support_tickets"], "read_write", "user",
+        )
+        for pages, expected_status in ((legacy_pages, 200), (stored_pages, 302)):
+            with self.subTest(pages=pages):
+                with self.client.session_transaction() as session:
+                    session.update(logged_in=True, username="portal-user@example.com", role="user",
+                                   allowed_pages=pages, landing_page="/home")
+
+                self.assertEqual(self.client.get("/portals").status_code, expected_status)
+                self.assertEqual("portals" in self.app_module.normalize_stored_allowed_pages(pages),
+                                 expected_status == 200)
+                home = self.client.get("/home")
+                self.assertEqual(home.status_code, 200)
+                self.assertEqual(b'href="/portals"' in home.data, expected_status == 200)
 
     def test_admin_without_user_management_role_keeps_admin_access_but_hides_user_management_page(self):
         pages = self.app_module.allowed_pages_for_role("admin_no_user_management")

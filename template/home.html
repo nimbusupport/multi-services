@@ -124,6 +124,7 @@
       </a>
       {% endif %}
 
+      {% if nav_can_access_portals %}
       <a class="service-card-link" href="/portals" aria-label="פתח פורטל שירותי ענן">
         <article class="service-card theme-portals portal-entry-card">
           <div class="card-hero">
@@ -148,6 +149,7 @@
           </div>
         </article>
       </a>
+      {% endif %}
 
       <a class="service-card-link" href="/nastia-tickets" aria-label="פתח נסטיה תיאום">
         <article class="service-card theme-coord">
