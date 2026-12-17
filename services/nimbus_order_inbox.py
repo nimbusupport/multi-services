@@ -6,10 +6,13 @@ from services import nimbus_forms
 
 TABLE = "nimbus_360_order_snapshots"
 MAX_BATCH_SIZE = 50
+INITIAL_PAGE_SIZE = 50
+CONTINUATION_PAGE_SIZE = 100
 SUMMARY_FIELDS = (
     "order_number", "business_name", "address", "domain_number", "created_at",
     "scheduled_date", "status", "technician_name", "phone",
 )
+SUMMARY_SELECT = ",".join(("id", "order_id", *(f"{key}:card->{key}" for key in SUMMARY_FIELDS)))
 
 
 def enabled():
@@ -60,14 +63,21 @@ def summary(row):
     return {**{key: row["card"].get(key) for key in SUMMARY_FIELDS}, "order_id": row["order_id"]}
 
 
-def page(request, after="0", *, limit=nimbus_forms.PAGE_SIZE):
+def page(request, after="0", *, limit, select="id,order_id,card"):
     rows = request("GET", TABLE, params={
-        "select": "id,order_id,card",
+        "select": select,
         "id": f"gt.{after}",
         "order": "id.asc",
         "limit": limit + 1,
     }).json()
     return rows[:limit], str(rows[limit - 1]["id"]) if len(rows) > limit else None
+
+
+def customer_page(request, after):
+    limit = INITIAL_PAGE_SIZE if int(after) == 0 else CONTINUATION_PAGE_SIZE
+    rows, cursor = page(request, after, limit=limit, select=SUMMARY_SELECT)
+    customers = [{key: row.get(key) for key in (*SUMMARY_FIELDS, "order_id")} for row in rows]
+    return customers, cursor
 
 
 def find(request, query, *, single=False):

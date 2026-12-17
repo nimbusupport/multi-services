@@ -8238,13 +8238,13 @@ def nimbus_360_central_data():
     if not nimbus_forms.CHANGE_CURSOR.fullmatch(after):
         return api_error("מזהה העמוד אינו תקין", 400, "invalid_cursor")
 
+    use_inbox = nimbus_order_inbox.enabled()
     try:
-        if nimbus_order_inbox.enabled():
+        if use_inbox:
             if query:
                 customers, next_after = nimbus_order_inbox.find(_supabase_request, query), None
             else:
-                rows, next_after = nimbus_order_inbox.page(_supabase_request, after)
-                customers = [nimbus_order_inbox.summary(row) for row in rows]
+                customers, next_after = nimbus_order_inbox.customer_page(_supabase_request, after)
         elif query:
             customers, next_after = nimbus_forms.find_customers(query), None
         else:
@@ -8260,7 +8260,12 @@ def nimbus_360_central_data():
         app.logger.warning("Nimbus Forms request failed: %s", detail)
         return api_error("לא ניתן לטעון את הלקוחות מ־Nimbus Forms כרגע", 502, "forms_unavailable")
 
-    response = jsonify({"ok": True, "customers": customers, "next_after": next_after})
+    response = jsonify({
+        "ok": True,
+        "customers": customers,
+        "next_after": next_after,
+        "next_page_delay_ms": 0 if use_inbox else 2000,
+    })
     response.headers["Cache-Control"] = "no-store"
     return response
 

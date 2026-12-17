@@ -44,7 +44,7 @@
     ["cancelled", "בוטל"], ["canceled", "בוטל"], ["failed", "נכשל"],
   ]);
   const pageSize = 10;
-  const backgroundRequestInterval = 2000;
+  const defaultPageDelay = 2000;
   const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
   const listOrders = new Map();
   const renderedOrders = new Map();
@@ -435,7 +435,8 @@
         listComplete = nextCursor === null;
         if (nextCursor) receivedCursors.add(nextCursor);
         updateList();
-        if (!listComplete) await wait(backgroundRequestInterval);
+        const nextPageDelay = data.next_page_delay_ms ?? defaultPageDelay;
+        if (!listComplete && nextPageDelay > 0) await wait(nextPageDelay);
       }
     } catch (error) {
       listError = error;
