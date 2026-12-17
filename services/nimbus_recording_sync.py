@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 from gspread.exceptions import APIError
 
-from services import nimbus_forms
+from services import nimbus_forms, nimbus_order_inbox
 
 
 ISRAEL = ZoneInfo("Asia/Jerusalem")
@@ -167,3 +167,21 @@ def sync(spreadsheet, worksheet, *, budget_seconds=200):
     added = append_missing(spreadsheet, worksheet, rows)
     store_cursor(spreadsheet, previous, after)
     return {"added": added, "scanned": len(records_by_order), "has_more": has_more}
+
+
+def sync_inbox(spreadsheet, worksheet, request):
+    existing = existing_orders(worksheet)
+    cursor = "0"
+    rows = []
+    scanned = 0
+    while cursor is not None:
+        snapshots, cursor = nimbus_order_inbox.page(request, cursor, limit=100)
+        scanned += len(snapshots)
+        for snapshot in snapshots:
+            card = snapshot["card"]
+            if order_key(card["order_number"]) in existing:
+                continue
+            sku = next((item["recording_export_sku"] for item in card["features"] if item["recording_export_sku"]), None)
+            if sku:
+                rows.append(build_row(card, sku))
+    return {"added": append_missing(spreadsheet, worksheet, rows), "scanned": scanned, "has_more": False}

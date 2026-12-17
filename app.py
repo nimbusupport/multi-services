@@ -38,7 +38,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 from dotenv import load_dotenv
 from flask import session, redirect, url_for
-from services import nimbus_forms, nimbus_recording_sync
+from services import nimbus_forms, nimbus_order_inbox, nimbus_recording_sync
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -8100,6 +8100,39 @@ def nimbus_360_central():
     return render_template("nimbus_360.html")
 
 
+@app.post("/api/nimbus-360/forms/orders")
+def nimbus_360_receive_orders():
+    token = os.getenv("NIMBUS_360_PUSH_TOKEN", "").strip()
+    authorization = request.headers.get("Authorization", "")
+    if not token or not secrets.compare_digest(authorization.encode("utf-8"), f"Bearer {token}".encode("utf-8")):
+        return jsonify({"ok": False, "message": "Unauthorized"}), 401
+    if not request.is_json:
+        return jsonify({"ok": False, "message": "Expected application/json"}), 415
+    if (request.content_length or 0) > nimbus_forms.MAX_RESPONSE_BYTES:
+        return jsonify({"ok": False, "message": "Request body too large"}), 413
+    body = request.stream.read(nimbus_forms.MAX_RESPONSE_BYTES + 1)
+    if len(body) > nimbus_forms.MAX_RESPONSE_BYTES:
+        return jsonify({"ok": False, "message": "Request body too large"}), 413
+    try:
+        snapshots = nimbus_order_inbox.prepare_batch(json.loads(body))
+    except (ValueError, RecursionError):
+        return jsonify({"ok": False, "message": "Expected 1 to 50 valid order snapshots with order IDs and revisions"}), 400
+    if not supabase_ticketing_enabled():
+        return jsonify({"ok": False, "message": "Nimbus 360 storage unavailable"}), 503
+    try:
+        applied = nimbus_order_inbox.save(_supabase_request, snapshots)
+    except (requests.RequestException, RuntimeError, ValueError) as exc:
+        app.logger.warning("Nimbus order webhook storage failed: %s", type(exc).__name__)
+        return jsonify({"ok": False, "message": "Nimbus 360 storage unavailable"}), 503
+    return jsonify({"ok": True, "received": len(snapshots), "applied": applied})
+
+
+def get_nimbus_customer_card(order_number):
+    if nimbus_order_inbox.enabled():
+        return nimbus_order_inbox.find(_supabase_request, order_number, single=True)
+    return nimbus_forms.get_customer_card(order_number)
+
+
 @app.get("/nimbus-360-central/customer/<order_number>")
 def nimbus_360_customer(order_number):
     if not session.get("logged_in"):
@@ -8109,13 +8142,13 @@ def nimbus_360_customer(order_number):
     status = 200
     if nimbus_forms.ORDER_NUMBER.fullmatch(order_number):
         try:
-            card = nimbus_forms.get_customer_card(order_number)
+            card = get_nimbus_customer_card(order_number)
         except nimbus_forms.FormsConfigurationError:
             error, status = "החיבור ל־Nimbus Forms טרם הוגדר", 503
         except nimbus_forms.FormsRateLimitError as exc:
             error, status = "Nimbus Forms עמוס כרגע. נסה/י שוב בעוד רגע.", 429
             retry_after = exc.retry_after
-        except (requests.RequestException, nimbus_forms.FormsResponseError) as exc:
+        except (requests.RequestException, nimbus_forms.FormsResponseError, RuntimeError) as exc:
             detail = str(exc) if isinstance(exc, nimbus_forms.FormsResponseError) else type(exc).__name__
             app.logger.warning("Nimbus Forms customer request failed: %s", detail)
             error, status = "לא ניתן לטעון את כרטיס הלקוח כרגע", 502
@@ -8147,12 +8180,12 @@ def nimbus_360_recording_export(order_number, sku):
         app.logger.warning("Nimbus recording export Sheets lookup failed: %s", type(exc).__name__)
         return api_error("לא ניתן לבדוק את גיליון הקלטות הפתיח כרגע", 502, "sheet_unavailable")
     try:
-        card = nimbus_forms.get_customer_card(order_number)
+        card = get_nimbus_customer_card(order_number)
     except nimbus_forms.FormsRateLimitError as exc:
         response, status = api_error("Nimbus Forms עמוס כרגע. נסה/י שוב בעוד רגע.", 429, "forms_rate_limited")
         response.headers["Retry-After"] = exc.retry_after
         return response, status
-    except (nimbus_forms.FormsConfigurationError, nimbus_forms.FormsResponseError, requests.RequestException) as exc:
+    except (nimbus_forms.FormsConfigurationError, nimbus_forms.FormsResponseError, requests.RequestException, RuntimeError) as exc:
         app.logger.warning("Nimbus recording export Forms lookup failed: %s", type(exc).__name__)
         return api_error("לא ניתן לטעון את ההזמנה מ־Nimbus Forms כרגע", 502, "forms_unavailable")
     if not card or not any(item["recording_export_sku"] == sku for item in card["features"]):
@@ -8182,7 +8215,10 @@ def nimbus_recording_sync_cron():
     try:
         spreadsheet = get_gspread_client().open_by_key(SPREADSHEET_ID)
         worksheet = spreadsheet.worksheet(RECORDING_OPENING_SHEET_NAME)
-        result = nimbus_recording_sync.sync(spreadsheet, worksheet)
+        if nimbus_order_inbox.enabled():
+            result = nimbus_recording_sync.sync_inbox(spreadsheet, worksheet, _supabase_request)
+        else:
+            result = nimbus_recording_sync.sync(spreadsheet, worksheet)
     except (gspread.exceptions.GSpreadException, requests.RequestException, RuntimeError,
             nimbus_forms.FormsConfigurationError, nimbus_forms.FormsResponseError) as exc:
         app.logger.warning("Nightly Nimbus recording sync failed: %s", type(exc).__name__)
@@ -8203,7 +8239,13 @@ def nimbus_360_central_data():
         return api_error("מזהה העמוד אינו תקין", 400, "invalid_cursor")
 
     try:
-        if query:
+        if nimbus_order_inbox.enabled():
+            if query:
+                customers, next_after = nimbus_order_inbox.find(_supabase_request, query), None
+            else:
+                rows, next_after = nimbus_order_inbox.page(_supabase_request, after)
+                customers = [nimbus_order_inbox.summary(row) for row in rows]
+        elif query:
             customers, next_after = nimbus_forms.find_customers(query), None
         else:
             customers, next_after = nimbus_forms.load_customer_page(after)
@@ -8213,7 +8255,7 @@ def nimbus_360_central_data():
         response, status = api_error("Nimbus Forms עמוס כרגע. נסה/י שוב בעוד רגע.", 429, "forms_rate_limited")
         response.headers["Retry-After"] = exc.retry_after
         return response, status
-    except (requests.RequestException, nimbus_forms.FormsResponseError) as exc:
+    except (requests.RequestException, nimbus_forms.FormsResponseError, RuntimeError) as exc:
         detail = str(exc) if isinstance(exc, nimbus_forms.FormsResponseError) else type(exc).__name__
         app.logger.warning("Nimbus Forms request failed: %s", detail)
         return api_error("לא ניתן לטעון את הלקוחות מ־Nimbus Forms כרגע", 502, "forms_unavailable")
