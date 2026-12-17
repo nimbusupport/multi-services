@@ -254,6 +254,7 @@ def customer_card_from_record(record, card=None):
         "project_number": order.get("project_number"),
         "signature_completed_at": order.get("signature_completed_at"),
         "business_email": customer.get("business_email"),
+        "branch_name": branch.get("branch_name"),
         "branch_phone": branch.get("phone"),
         "contact_name": branch.get("contact_name"),
         "phone_range": " – ".join(phone_range),

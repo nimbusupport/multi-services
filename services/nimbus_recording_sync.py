@@ -1,5 +1,6 @@
 import hashlib
 import time
+import unicodedata
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -12,6 +13,7 @@ ISRAEL = ZoneInfo("Asia/Jerusalem")
 CURSOR_ID = 2_000_000_001
 CURSOR_KEY = "nimbus_recording_export_cursor"
 ORDER_KEY = "nimbus_recording_export_order"
+BRANCH_KEY = "nimbus_recording_export_branch"
 
 
 def build_row(card, sku):
@@ -50,6 +52,39 @@ def existing_orders(worksheet):
     return {order_key(value) for value in worksheet.col_values(5)[1:]}
 
 
+def branch_key(value):
+    if not isinstance(value, str):
+        return ""
+    return " ".join(unicodedata.normalize("NFKC", value).split()).casefold()
+
+
+def branch_index(cards):
+    branches = {}
+    for card in cards:
+        name = branch_key(card.get("branch_name"))
+        if name:
+            branches.setdefault(order_key(card["order_number"]), set()).add(name)
+    return branches
+
+
+def studio_sheet_keys(worksheet, known_branches):
+    orders = set()
+    branches = set()
+    for row in worksheet.get("A2:E"):
+        if not row:
+            continue
+        number = order_key(row[4]) if len(row) > 4 else None
+        if number:
+            orders.add(number)
+        branches.update(known_branches.get(number) or {branch_key(row[0])})
+    return orders, branches
+
+
+def branch_metadata_id(key):
+    digest = hashlib.sha256(key.encode("utf-8")).digest()
+    return 100_000_000 + int.from_bytes(digest[:8], "big") % 900_000_000
+
+
 def order_metadata_id(key):
     number = int(key)
     if number < 1_000_000_000:
@@ -68,17 +103,28 @@ def create_metadata(metadata_id, key, value):
     }}}
 
 
-def append_missing(spreadsheet, worksheet, rows):
-    proposed = {order_key(row[4]): row for row in rows}
-    if not proposed:
+def missing_candidates(candidates, existing, branches):
+    pending = {}
+    selected_branches = set()
+    for name, row in candidates:
+        key = order_key(row[4])
+        if not name or key in existing or key in pending or name in branches or name in selected_branches:
+            continue
+        pending[key] = (name, row)
+        selected_branches.add(name)
+    return pending
+
+
+def append_missing(spreadsheet, worksheet, candidates, known_branches):
+    if not candidates:
         return 0
-    existing = existing_orders(worksheet)
+    existing, branches = studio_sheet_keys(worksheet, known_branches)
     for attempt in range(2):
-        pending = {key: row for key, row in proposed.items() if key not in existing}
+        pending = missing_candidates(candidates, existing, branches)
         if not pending:
             return 0
-        # Sheets applies the unique metadata claims and row append together.
         requests = [create_metadata(order_metadata_id(key), ORDER_KEY, key) for key in pending]
+        requests.extend(create_metadata(branch_metadata_id(name), BRANCH_KEY, key) for key, (name, _) in pending.items())
         requests.append({"appendCells": {
             "sheetId": worksheet.id,
             "fields": "userEnteredValue",
@@ -87,17 +133,31 @@ def append_missing(spreadsheet, worksheet, rows):
                     {"userEnteredValue": {"stringValue": value}} if value else {}
                     for value in row
                 ]}
-                for row in pending.values()
+                for _, row in pending.values()
             ],
         }})
         try:
             spreadsheet.batch_update({"requests": requests})
             return len(pending)
         except APIError:
-            current = existing_orders(worksheet)
-            if attempt or not (current - existing) & pending.keys():
+            current, current_branches = studio_sheet_keys(worksheet, known_branches)
+            if attempt or not (current & pending.keys() or current_branches & {name for name, _ in pending.values()}):
                 raise
-            existing = current
+            existing, branches = current, current_branches
+
+
+def recording_candidates(cards):
+    def order_date(card):
+        timestamp = nimbus_forms.date_sort_key(card.get("created_at"))
+        return timestamp == float("-inf"), timestamp, card["order_number"]
+
+    candidates = []
+    for card in sorted(cards, key=order_date):
+        name = branch_key(card.get("branch_name"))
+        sku = next((item["recording_export_sku"] for item in card["features"] if item["recording_export_sku"]), None)
+        if name and sku:
+            candidates.append((name, build_row(card, sku)))
+    return candidates
 
 
 def read_cursor(spreadsheet):
@@ -154,34 +214,25 @@ def sync(spreadsheet, worksheet, *, budget_seconds=200):
             break
         time.sleep(2)
 
-    existing = existing_orders(worksheet)
-    rows = []
-    for number, record in records_by_order.items():
-        if order_key(number) in existing:
-            continue
-        card = nimbus_forms.customer_card_from_record(record)
-        sku = next((item["recording_export_sku"] for item in card["features"] if item["recording_export_sku"]), None)
-        if sku:
-            rows.append(build_row(card, sku))
-
-    added = append_missing(spreadsheet, worksheet, rows)
+    cards = [
+        nimbus_forms.customer_card_from_record(record)
+        for number, record in records_by_order.items()
+        if isinstance(number, str) and nimbus_forms.ORDER_NUMBER.fullmatch(number)
+    ]
+    added = append_missing(spreadsheet, worksheet, recording_candidates(cards), branch_index(cards))
     store_cursor(spreadsheet, previous, after)
     return {"added": added, "scanned": len(records_by_order), "has_more": has_more}
 
 
-def sync_inbox(spreadsheet, worksheet, request):
-    existing = existing_orders(worksheet)
+def inbox_cards(request, select="id,card"):
     cursor = "0"
-    rows = []
-    scanned = 0
     while cursor is not None:
-        snapshots, cursor = nimbus_order_inbox.page(request, cursor, limit=100)
-        scanned += len(snapshots)
+        snapshots, cursor = nimbus_order_inbox.page(request, cursor, limit=100, select=select)
         for snapshot in snapshots:
-            card = snapshot["card"]
-            if order_key(card["order_number"]) in existing:
-                continue
-            sku = next((item["recording_export_sku"] for item in card["features"] if item["recording_export_sku"]), None)
-            if sku:
-                rows.append(build_row(card, sku))
-    return {"added": append_missing(spreadsheet, worksheet, rows), "scanned": scanned, "has_more": False}
+            yield snapshot.get("card", snapshot)
+
+
+def sync_inbox(spreadsheet, worksheet, request):
+    cards = list(inbox_cards(request))
+    added = append_missing(spreadsheet, worksheet, recording_candidates(cards), branch_index(cards))
+    return {"added": added, "scanned": len(cards), "has_more": False}

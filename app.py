@@ -8190,13 +8190,22 @@ def nimbus_360_recording_export(order_number, sku):
         return api_error("לא ניתן לטעון את ההזמנה מ־Nimbus Forms כרגע", 502, "forms_unavailable")
     if not card or not any(item["recording_export_sku"] == sku for item in card["features"]):
         return api_error("הקלטת הפתיח לא נמצאה בהזמנה", 404, "recording_not_found")
+    branch = nimbus_recording_sync.branch_key(card.get("branch_name"))
+    if not branch:
+        return api_error("שם הסניף חסר בהזמנה ולכן לא ניתן לבדוק כפילות", 422, "branch_name_missing")
     try:
-        added = nimbus_recording_sync.append_missing(spreadsheet, worksheet, [nimbus_recording_sync.build_row(card, sku)])
+        cards = nimbus_recording_sync.inbox_cards(
+            _supabase_request, "id,order_number,branch_name:card->>branch_name",
+        ) if nimbus_order_inbox.enabled() else [card]
+        branches = nimbus_recording_sync.branch_index(cards)
+        added = nimbus_recording_sync.append_missing(
+            spreadsheet, worksheet, [(branch, nimbus_recording_sync.build_row(card, sku))], branches,
+        )
     except (gspread.exceptions.GSpreadException, requests.RequestException, RuntimeError) as exc:
         app.logger.warning("Nimbus recording export Sheets request failed: %s", type(exc).__name__)
         return api_error("לא ניתן לעדכן את גיליון הקלטות הפתיח כרגע", 502, "sheet_unavailable")
     if not added:
-        return jsonify(duplicate)
+        return jsonify({"ok": True, "added": False, "message": "ההזמנה או הסניף כבר קיימים בגיליון"})
     return jsonify({
         "ok": True,
         "added": True,
