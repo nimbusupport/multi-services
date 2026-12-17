@@ -35,6 +35,7 @@
   const shortDate = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", dateStyle: "short" });
   const fullDate = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", dateStyle: "short", timeStyle: "short" });
   const statusLabels = new Map([
+    ["pending_installation", "ממתין להקתנה"],
     ["signature_completed", "בוצע"],
     ["price_offer", "הצעת מחיר"],
     ["prep_for_scheduling", "הכנה לתיאום"], ["new", "חדש"], ["draft", "טיוטה"],
