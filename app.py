@@ -38,6 +38,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 from dotenv import load_dotenv
 from flask import session, redirect, url_for
+from services import nimbus_forms, nimbus_recording_sync
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -1631,8 +1632,10 @@ def route_page_key(path):
         return "dashboard_reports"
     if normalized_path == "/portals":
         return "portals"
-    if normalized_path.startswith("/dashboard-data") or normalized_path in {
+    if normalized_path.startswith(("/dashboard-data", "/nimbus-360-central/customer/")) or normalized_path in {
         "/home",
+        "/nimbus-360-central",
+        "/nimbus-360-central-data",
         "/dashboard-services",
         "/dashboard-service-tickets",
         "/dashboard-service-tickets",
@@ -6930,6 +6933,7 @@ def normalize_recording_order_id(value):
 
 def normalize_recording_music_type(value):
     text = re.sub(r"\s+", " ", str(value or "").strip())
+    text = text.replace("מוזיקת", "מוסיקת").replace("ללא מוסיקת", "בלי מוסיקת")
     if not text:
         return "without_music"
     if RECORDING_WITHOUT_MUSIC in text:
@@ -8087,6 +8091,136 @@ def home():
 
     register_service_activity("dashboard")
     return render_template("home.html", current_user=session.get("username", ""), show_user_management_card=support_user_can_manage_users())
+
+
+@app.get("/nimbus-360-central")
+def nimbus_360_central():
+    if not session.get("logged_in"):
+        return redirect(url_for("login"))
+    return render_template("nimbus_360.html")
+
+
+@app.get("/nimbus-360-central/customer/<order_number>")
+def nimbus_360_customer(order_number):
+    if not session.get("logged_in"):
+        return redirect(url_for("login"))
+
+    card = error = retry_after = None
+    status = 200
+    if nimbus_forms.ORDER_NUMBER.fullmatch(order_number):
+        try:
+            card = nimbus_forms.get_customer_card(order_number)
+        except nimbus_forms.FormsConfigurationError:
+            error, status = "החיבור ל־Nimbus Forms טרם הוגדר", 503
+        except nimbus_forms.FormsRateLimitError as exc:
+            error, status = "Nimbus Forms עמוס כרגע. נסה/י שוב בעוד רגע.", 429
+            retry_after = exc.retry_after
+        except (requests.RequestException, nimbus_forms.FormsResponseError) as exc:
+            detail = str(exc) if isinstance(exc, nimbus_forms.FormsResponseError) else type(exc).__name__
+            app.logger.warning("Nimbus Forms customer request failed: %s", detail)
+            error, status = "לא ניתן לטעון את כרטיס הלקוח כרגע", 502
+
+    if card is None and error is None:
+        error, status = "לא נמצאה הזמנה עבור כרטיס הלקוח", 404
+
+    headers = {"Cache-Control": "no-store"}
+    if retry_after:
+        headers["Retry-After"] = retry_after
+    return render_template("nimbus_360_customer.html", card=card, error=error), status, headers
+
+
+@app.post("/nimbus-360-central/customer/<order_number>/recording-export/<sku>")
+def nimbus_360_recording_export(order_number, sku):
+    if not session.get("logged_in"):
+        return api_error("יש להתחבר כדי להוסיף הקלטת פתיח לגיליון", 401, "login_required")
+    if not current_user_can_write():
+        return api_error("למשתמש זה מוגדרת הרשאת קריאה בלבד", 403, "access_denied")
+    if not request.is_json or not nimbus_forms.ORDER_NUMBER.fullmatch(order_number) or sku not in nimbus_forms.RECORDING_OPENING_SKUS:
+        return api_error("מספר ההזמנה או פריט ההקלטה אינו תקין", 400, "invalid_recording_export")
+    duplicate = {"ok": True, "added": False, "message": "הזמנה קיימת בגיליון"}
+    try:
+        spreadsheet = get_gspread_client().open_by_key(SPREADSHEET_ID)
+        worksheet = spreadsheet.worksheet(RECORDING_OPENING_SHEET_NAME)
+        if nimbus_recording_sync.order_key(order_number) in nimbus_recording_sync.existing_orders(worksheet):
+            return jsonify(duplicate)
+    except (gspread.exceptions.GSpreadException, requests.RequestException, RuntimeError) as exc:
+        app.logger.warning("Nimbus recording export Sheets lookup failed: %s", type(exc).__name__)
+        return api_error("לא ניתן לבדוק את גיליון הקלטות הפתיח כרגע", 502, "sheet_unavailable")
+    try:
+        card = nimbus_forms.get_customer_card(order_number)
+    except nimbus_forms.FormsRateLimitError as exc:
+        response, status = api_error("Nimbus Forms עמוס כרגע. נסה/י שוב בעוד רגע.", 429, "forms_rate_limited")
+        response.headers["Retry-After"] = exc.retry_after
+        return response, status
+    except (nimbus_forms.FormsConfigurationError, nimbus_forms.FormsResponseError, requests.RequestException) as exc:
+        app.logger.warning("Nimbus recording export Forms lookup failed: %s", type(exc).__name__)
+        return api_error("לא ניתן לטעון את ההזמנה מ־Nimbus Forms כרגע", 502, "forms_unavailable")
+    if not card or not any(item["recording_export_sku"] == sku for item in card["features"]):
+        return api_error("הקלטת הפתיח לא נמצאה בהזמנה", 404, "recording_not_found")
+    try:
+        added = nimbus_recording_sync.append_missing(spreadsheet, worksheet, [nimbus_recording_sync.build_row(card, sku)])
+    except (gspread.exceptions.GSpreadException, requests.RequestException, RuntimeError) as exc:
+        app.logger.warning("Nimbus recording export Sheets request failed: %s", type(exc).__name__)
+        return api_error("לא ניתן לעדכן את גיליון הקלטות הפתיח כרגע", 502, "sheet_unavailable")
+    if not added:
+        return jsonify(duplicate)
+    return jsonify({
+        "ok": True,
+        "added": True,
+        "message": "נוספה שורה לגיליון הקלטת פתיח - אולפן",
+    }), 201
+
+
+@app.get("/api/cron/nimbus-recording-sync")
+def nimbus_recording_sync_cron():
+    secret = (os.getenv("CRON_SECRET") or "").strip()
+    authorization = request.headers.get("Authorization", "")
+    if not secret or not secrets.compare_digest(authorization.encode("utf-8"), f"Bearer {secret}".encode("utf-8")):
+        return jsonify({"ok": False, "message": "Unauthorized"}), 401
+    if datetime.now(nimbus_recording_sync.ISRAEL).hour != 22:
+        return jsonify({"ok": True, "skipped": True})
+    try:
+        spreadsheet = get_gspread_client().open_by_key(SPREADSHEET_ID)
+        worksheet = spreadsheet.worksheet(RECORDING_OPENING_SHEET_NAME)
+        result = nimbus_recording_sync.sync(spreadsheet, worksheet)
+    except (gspread.exceptions.GSpreadException, requests.RequestException, RuntimeError,
+            nimbus_forms.FormsConfigurationError, nimbus_forms.FormsResponseError) as exc:
+        app.logger.warning("Nightly Nimbus recording sync failed: %s", type(exc).__name__)
+        return jsonify({"ok": False, "message": "Studio recording sync failed"}), 502
+    return jsonify({"ok": True, **result})
+
+
+@app.get("/nimbus-360-central-data")
+def nimbus_360_central_data():
+    if not session.get("logged_in"):
+        return api_error("יש להתחבר כדי להציג את הלקוחות", 401, "login_required")
+
+    query = request.args.get("order_number", "").strip().upper()
+    after = request.args.get("after", "0")
+    if query and not (nimbus_forms.ORDER_NUMBER.fullmatch(query) or nimbus_forms.ORDER_SUFFIX.fullmatch(query)):
+        return api_error("יש להזין מספר הזמנה מלא או את הספרות שאחרי המקף האחרון", 400, "invalid_order_number")
+    if not nimbus_forms.CHANGE_CURSOR.fullmatch(after):
+        return api_error("מזהה העמוד אינו תקין", 400, "invalid_cursor")
+
+    try:
+        if query:
+            customers, next_after = nimbus_forms.find_customers(query), None
+        else:
+            customers, next_after = nimbus_forms.load_customer_page(after)
+    except nimbus_forms.FormsConfigurationError:
+        return api_error("החיבור ל־Nimbus Forms טרם הוגדר", 503, "forms_not_configured")
+    except nimbus_forms.FormsRateLimitError as exc:
+        response, status = api_error("Nimbus Forms עמוס כרגע. נסה/י שוב בעוד רגע.", 429, "forms_rate_limited")
+        response.headers["Retry-After"] = exc.retry_after
+        return response, status
+    except (requests.RequestException, nimbus_forms.FormsResponseError) as exc:
+        detail = str(exc) if isinstance(exc, nimbus_forms.FormsResponseError) else type(exc).__name__
+        app.logger.warning("Nimbus Forms request failed: %s", detail)
+        return api_error("לא ניתן לטעון את הלקוחות מ־Nimbus Forms כרגע", 502, "forms_unavailable")
+
+    response = jsonify({"ok": True, "customers": customers, "next_after": next_after})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def render_dashboard_group_page(template_name):

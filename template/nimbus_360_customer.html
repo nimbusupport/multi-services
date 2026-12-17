@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>כרטיס לקוח | Nimbus 360 Central</title>
+  <link rel="icon" type="image/jpeg" href="/favicon/favicon.jpg">
+  <link rel="stylesheet" href="{{ url_for('static', filename='nimbus_360.css') }}">
+  <script src="{{ url_for('static', filename='nimbus_360.js') }}" defer></script>
+</head>
+<body>
+  {% macro copy_button(label) -%}
+    <button type="button" class="copy-row" data-copy-button aria-label="העתקת {{ label }}" title="העתקה">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+        <rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>
+      </svg>
+    </button>
+  {%- endmacro %}
+  {% macro field(label, value, format='', href='', direction='auto', waze=false) -%}
+    {% set filled = value is not none and value != '' %}
+    <div class="card-field" data-copy-row>
+      <dt>{{ label }}</dt>
+      <dd>
+        {% if filled %}
+          {% if waze %}
+            <a class="card-address-link" href="https://waze.com/ul?q={{ value|urlencode }}"
+               target="_blank" rel="noopener noreferrer" title="פתיחת הכתובת ב־Waze">
+              <bdi data-copy-part>{{ value }}</bdi>
+              <img src="{{ url_for('static', filename='waze-icon.svg') }}" width="20" height="20" alt="Waze">
+            </a>
+          {% elif href %}<a href="{{ href }}{{ value }}"><bdi dir="{{ direction }}" data-copy-part>{{ value }}</bdi></a>
+          {% else %}<bdi dir="{{ direction }}" data-copy-part{% if format %} data-format="{{ format }}"{% endif %}>{{ value }}</bdi>{% endif %}
+          {{ copy_button(label) }}
+        {% else %}
+          <span class="card-empty" aria-label="אין מידע">—</span>
+        {% endif %}
+      </dd>
+    </div>
+  {%- endmacro %}
+
+  {% macro items_table(items, empty_message, export_order='') -%}
+    {% if items %}
+      <table class="card-items">
+        <thead><tr>
+          <th scope="col">מוצר / שירות</th>
+          <th scope="col">נוסח</th>
+          <th scope="col">מק״ט</th>
+          <th scope="col">כמות</th>
+          <th scope="col"><span class="visually-hidden">העתקה</span></th>
+        </tr></thead>
+        <tbody>
+          {% for item in items %}
+            {% set item_name = item.name or item.feature %}
+            <tr data-copy-row>
+              <td data-label="מוצר / שירות">
+                {% if item_name %}<bdi data-copy-part>{{ item_name }}</bdi>{% else %}—{% endif %}
+                {% if item.feature and item.feature != item_name %}<span class="order-item-feature"><bdi>{{ item.feature }}</bdi></span>{% endif %}
+              </td>
+              <td data-label="נוסח">
+                {% if item.is_sms %}
+                  <button type="button" class="copy-row" data-open-sms aria-haspopup="dialog" aria-label="הצגת נוסח SMS" title="הצגת נוסח SMS">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M4 5h16v11H10l-4 4v-4H4zM8 9h8m-8 3h5"/>
+                    </svg>
+                  </button>
+                  <dialog class="sms-text-dialog" aria-label="נוסח SMS">
+                    <div class="sms-text-heading">
+                      <h2>נוסח SMS</h2>
+                      <form method="dialog"><button type="submit" class="copy-row" aria-label="סגירה" autofocus>×</button></form>
+                    </div>
+                    {% for message in item.sms_texts %}
+                      <div class="sms-text-entry" data-copy-row>
+                        <pre dir="auto"><span data-copy-part data-copy-verbatim>{{ message }}</span></pre>
+                        {{ copy_button('נוסח SMS') }}
+                      </div>
+                    {% else %}
+                      <p>לא קיים נוסח בהזמנה</p>
+                    {% endfor %}
+                  </dialog>
+                {% else %}—{% endif %}
+              </td>
+              <td data-label="מק״ט">
+                {% if item.sku %}<bdi data-copy-part>{{ item.sku }}</bdi>{% else %}—{% endif %}
+              </td>
+              <td data-label="כמות">
+                {% if item.quantity is not none %}<bdi data-copy-part>{{ item.quantity }}</bdi>{% else %}—{% endif %}
+              </td>
+              <td>
+                <div class="card-item-actions">
+                  {% if export_order and item.recording_export_sku %}
+                    <button type="button" class="recording-export" data-recording-export="{{ url_for('nimbus_360_recording_export', order_number=export_order, sku=item.recording_export_sku) }}">
+                      הוספה לגיליון אולפן
+                    </button>
+                  {% endif %}
+                  {% if item_name or item.sku or item.quantity is not none %}{{ copy_button(item_name or item.sku or 'שורת הזמנה') }}{% endif %}
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="card-empty">{{ empty_message }}</p>
+    {% endif %}
+  {%- endmacro %}
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="back-link" data-card-back href="{{ url_for('nimbus_360_central') }}">לקוחות</a>
+      <button class="theme-toggle" type="button" id="theme-toggle" aria-label="מעבר למצב כהה" aria-pressed="false">
+        <span class="theme-moon" aria-hidden="true">☾</span><span class="theme-sun" aria-hidden="true">☀</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace customer-workspace" data-customer-card>
+    {% if error %}
+      <section class="card-panel card-error">
+        <h1>כרטיס לקוח</h1>
+        <p>{{ error }}</p>
+        <a class="back-link" href="{{ url_for('nimbus_360_central') }}">לרשימת הלקוחות</a>
+      </section>
+    {% else %}
+      <header class="card-hero">
+        <div class="card-hero-title">
+          <a class="card-back-icon" data-card-back href="{{ url_for('nimbus_360_central') }}"
+             aria-label="חזרה לרשימת הלקוחות" title="חזרה לרשימת הלקוחות">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 12h16m-7-7 7 7-7 7"/>
+            </svg>
+          </a>
+          <h1><bdi>{{ card.business_name or 'כרטיס לקוח' }}</bdi></h1>
+        </div>
+        <bdi class="card-order-number">{{ card.order_number }}</bdi>
+      </header>
+
+      <div class="card-actions">
+        <button type="button" id="card-order-toggle" class="card-order-toggle" aria-expanded="false" aria-controls="card-order-body">
+          <span class="cart-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 4h2l2.1 10.1a2 2 0 0 0 2 1.6h8a2 2 0 0 0 1.9-1.4L21 8H6"/>
+              <circle cx="10" cy="19" r="1"/><circle cx="17" cy="19" r="1"/>
+            </svg>
+          </span>
+          <span>פרטי הזמנה</span>
+          <span class="card-order-count">{% if card["items"]|length == 1 %}פריט אחד{% else %}{{ card["items"]|length }} פריטים{% endif %}</span>
+          <span class="card-order-chevron" aria-hidden="true">⌄</span>
+        </button>
+        <button type="button" id="card-features-toggle" class="card-order-toggle" aria-expanded="false" aria-controls="card-features-body">
+          <span class="cart-icon features-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h6m4 0h6M4 12h11m4 0h1M4 17h2m4 0h10"/>
+              <circle cx="12" cy="7" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="8" cy="17" r="2"/>
+            </svg>
+          </span>
+          <span>פרטי פיצ׳רים</span>
+          <span class="card-order-count">{{ card.features|length }}</span>
+          <span class="card-order-chevron" aria-hidden="true">⌄</span>
+        </button>
+      </div>
+      <section id="card-order-body" class="card-order-body" aria-labelledby="card-order-toggle" hidden>
+        {{ items_table(card["items"], 'אין פריטים בהזמנה זו') }}
+      </section>
+      <section id="card-features-body" class="card-order-body" aria-labelledby="card-features-toggle" hidden>
+        {{ items_table(card.features, 'אין פיצ׳רים בהזמנה זו', card.order_number) }}
+      </section>
+
+      <div class="card-columns">
+        <section class="card-panel" aria-labelledby="business-title">
+          <h2 id="business-title">פרטי העסק</h2>
+          <dl>
+            {{ field('שם העסק', card.business_name) }}
+            {{ field('דומיין', card.domain_number, direction='ltr') }}
+            {{ field('מס׳ מוביל', card.phone_range, direction='ltr') }}
+            {{ field('בדיד', card.discrete_phone_numbers|join(', '), direction='ltr') }}
+            {{ field('שם הלקוח', card.contact_name) }}
+            {{ field('טלפון נייד', card.phone, href='tel:', direction='ltr') }}
+            {{ field('מייל', card.business_email, href='mailto:', direction='ltr') }}
+          </dl>
+        </section>
+        <section class="card-panel" aria-labelledby="order-title">
+          <h2 id="order-title">פרטי ההזמנה</h2>
+          <dl>
+            {{ field('מס׳ הזמנה', card.order_number, direction='ltr') }}
+            {{ field('מס׳ פרויקט', card.project_number, direction='ltr') }}
+            {{ field('סטטוס', card.status, 'status') }}
+            {{ field('כתובת', card.address, waze=true) }}
+            {{ field('נוצר בתאריך', card.created_at, 'date') }}
+            {{ field('תואם לתאריך', card.scheduled_date, 'date') }}
+            {{ field('תאריך ביצוע התקנה', card.signature_completed_at, 'date') }}
+            {{ field('טכנאי', card.technician_name) }}
+            {{ field('מת״ל', none) }}
+            {{ field('מנהל פרויקט', none) }}
+          </dl>
+        </section>
+      </div>
+      <p class="copy-feedback" id="copy-feedback" role="status" hidden></p>
+    {% endif %}
+  </main>
+</body>
+</html>

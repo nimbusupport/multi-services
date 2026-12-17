@@ -8,10 +8,19 @@
     {
       "path": "/api/cron/technician-reminders",
       "schedule": "30 6 * * *"
+    },
+    {
+      "path": "/api/cron/nimbus-recording-sync",
+      "schedule": "0 19 * * *"
+    },
+    {
+      "path": "/api/cron/nimbus-recording-sync",
+      "schedule": "0 20 * * *"
     }
   ],
   "functions": {
     "app.py": {
+      "maxDuration": 300,
       "excludeFiles": "{.venv/**,.worktrees/**,Screens/**,log/**,docs/**,test_*.py,**/__pycache__/**,**/*.pyc,features_services/.git.nested-backup/**}"
     }
   }

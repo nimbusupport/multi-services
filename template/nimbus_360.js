@@ -1,0 +1,566 @@
+(() => {
+  const byId = (id) => document.getElementById(id);
+  const main = document.querySelector("main");
+  const endpoint = main.dataset.endpoint;
+  const table = byId("customer-table");
+  const customerControls = byId("customer-controls");
+  const results = byId("customer-results");
+  const rows = byId("customer-rows");
+  const searchRows = byId("search-rows");
+  const message = byId("results-message");
+  const statusMessage = byId("results-status");
+  const pagination = byId("pagination");
+  const next = byId("next-page");
+  const summary = byId("page-summary");
+  const retry = byId("retry");
+  const search = byId("order-search");
+  const input = byId("search-value");
+  const searchField = byId("search-field");
+  const clear = byId("clear-search");
+  const filters = byId("order-filters");
+  const technicianFilter = byId("technician-filter");
+  const statusFilter = byId("status-filter");
+  const scheduledFilter = byId("scheduled-filter");
+  const scheduledDate = byId("scheduled-date-filter");
+  const scheduledDateField = byId("scheduled-date-field");
+  const clearFilters = byId("clear-filters");
+  const theme = byId("theme-toggle");
+  const themeKey = "nimbus-central-theme";
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
+  const localDateTime = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+  const israelDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit", day: "2-digit",
+  });
+  const filterOrder = new Intl.Collator("he");
+  const shortDate = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", dateStyle: "short" });
+  const fullDate = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", dateStyle: "short", timeStyle: "short" });
+  const statusLabels = new Map([
+    ["signature_completed", "בוצע"],
+    ["price_offer", "הצעת מחיר"],
+    ["prep_for_scheduling", "הכנה לתיאום"], ["new", "חדש"], ["draft", "טיוטה"],
+    ["awaiting_customer_signature", "ממתין לחתימת לקוח"],
+    ["completed", "פעיל"], ["pending", "ממתין"], ["scheduled", "מתואם"],
+    ["assigned", "שויך לטכנאי"], ["confirmed", "אושר"], ["in_progress", "בטיפול"],
+    ["cancelled", "בוטל"], ["canceled", "בוטל"], ["failed", "נכשל"],
+  ]);
+  const pageSize = 10;
+  const backgroundRequestInterval = 2000;
+  const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+  const listOrders = new Map();
+  const renderedOrders = new Map();
+  const renderedSearchOrders = new Map();
+  const receivedCursors = new Set();
+  let listCursor = null;
+  let listComplete = false;
+  let listLoading = false;
+  let listError = null;
+  let query = "";
+  let queryField = "all";
+  let searchRequest;
+  let exactMatches = [];
+  let searchError = null;
+  let searchLimit = pageSize;
+
+  function applyTheme(dark) {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    theme.setAttribute("aria-pressed", String(dark));
+    theme.setAttribute("aria-label", dark ? "מעבר למצב בהיר" : "מעבר למצב כהה");
+    theme.title = theme.getAttribute("aria-label");
+  }
+
+  try {
+    applyTheme(localStorage.getItem(themeKey) === "dark");
+  } catch {
+    applyTheme(false);
+  }
+
+  theme.addEventListener("click", () => {
+    const dark = document.documentElement.dataset.theme !== "dark";
+    applyTheme(dark);
+    try {
+      localStorage.setItem(themeKey, dark ? "dark" : "light");
+    } catch {
+      // The theme still works when browser storage is unavailable.
+    }
+  });
+
+  if (main.hasAttribute("data-customer-card")) {
+    setupCustomerCard();
+    return;
+  }
+
+  function textNode(tag, value, className = "") {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = value ?? "—";
+    return node;
+  }
+
+  function formattedDate(value) {
+    if (!value) return "—";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "—";
+    return (dateOnly.test(value) ? shortDate : fullDate).format(date);
+  }
+
+  function statusText(value) {
+    const status = String(value ?? "").trim();
+    return statusLabels.get(status.toLowerCase()) ?? status;
+  }
+
+  function statusBadge(value) {
+    const key = String(value ?? "").trim().toLowerCase();
+    const badge = textNode("bdi", statusText(value) || "—", "status");
+    badge.classList.toggle("is-active", key === "completed" || key === "signature_completed");
+    badge.classList.toggle("is-draft", key === "draft");
+    return badge;
+  }
+
+  function dateKey(value) {
+    if (dateOnly.test(value) || localDateTime.test(value)) return value.slice(0, 10);
+    if (!value) return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    const parts = Object.fromEntries(israelDate.formatToParts(date).map(({ type, value }) => [type, value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  }
+
+  function technicianName(customer) {
+    return String(customer.technician_name ?? "").trim();
+  }
+
+  function addOption(select, value) {
+    if (!value) return;
+    for (let index = 1; index < select.options.length; index += 1) {
+      const option = select.options[index];
+      if (option.value === value) return;
+      if (filterOrder.compare(value, option.value) < 0) {
+        select.add(new Option(value, value), option);
+        return;
+      }
+    }
+    select.add(new Option(value, value));
+  }
+
+  function addFilterOptions(customer) {
+    addOption(technicianFilter, technicianName(customer));
+    addOption(statusFilter, statusText(customer.status));
+  }
+
+  function matchingCustomers(customers) {
+    const technician = technicianFilter.value;
+    const status = statusFilter.value;
+    const scheduled = scheduledFilter.value === "today" ? dateKey(new Date()) :
+      scheduledFilter.value === "calendar" ? scheduledDate.value : "";
+    return Array.from(customers).filter((customer) =>
+      (!technician || technicianName(customer) === technician) &&
+      (!status || statusText(customer.status) === status) &&
+      (!scheduled || dateKey(customer.scheduled_date) === scheduled)
+    );
+  }
+
+  function searchText(value) {
+    return String(value ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+  }
+
+  function searchAddress(value) {
+    return searchText(String(value ?? "").replace(/[,\u05be–—-]/g, " "));
+  }
+
+  function searchPhone(value) {
+    return String(value ?? "").replace(/\D/g, "").replace(/^(?:00972|972)0?(?=\d)/, "0");
+  }
+
+  function customerSearch(query, field) {
+    const text = searchText(query);
+    const address = searchAddress(query);
+    const phone = /^[+\d\s().-]+$/.test(query) ? searchPhone(query) : "";
+    const fields = {
+      order_number: (customer) => searchText(customer.order_number).includes(text),
+      business_name: (customer) => searchText(customer.business_name).includes(text),
+      phone: (customer) => Boolean(phone && searchPhone(customer.phone).includes(phone)),
+      address: (customer) => Boolean(address && searchAddress(customer.address).includes(address)),
+      domain_number: (customer) => searchText(customer.domain_number).includes(text),
+    };
+    const matches = field === "all" ? Object.values(fields) : [fields[field]];
+    return (customer) => matches.some((match) => match(customer));
+  }
+
+  function setupCustomerCard() {
+    for (const link of document.querySelectorAll("[data-card-back]")) {
+      link.addEventListener("click", (event) => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        if (!document.referrer || history.length < 2) return;
+        const previous = new URL(document.referrer);
+        const list = new URL(link.href);
+        if (previous.origin !== list.origin || previous.pathname !== list.pathname) return;
+        event.preventDefault();
+        history.back();
+      });
+    }
+
+    const feedback = byId("copy-feedback");
+    if (!feedback) return;
+
+    const panelButtons = main.querySelectorAll(".card-actions [aria-controls]");
+    for (const button of panelButtons) {
+      button.addEventListener("click", () => {
+        const wasOpen = button.getAttribute("aria-expanded") === "true";
+        for (const panelButton of panelButtons) {
+          const open = panelButton === button && !wasOpen;
+          panelButton.setAttribute("aria-expanded", String(open));
+          byId(panelButton.getAttribute("aria-controls")).hidden = !open;
+        }
+      });
+    }
+
+    for (const field of main.querySelectorAll('[data-format="date"]')) {
+      field.textContent = formattedDate(field.textContent);
+    }
+    const status = main.querySelector('[data-format="status"]');
+    if (status) {
+      const badge = statusBadge(status.textContent);
+      badge.setAttribute("data-copy-part", "");
+      status.replaceWith(badge);
+    }
+
+    let feedbackTimer;
+    function showFeedback(message, container = main) {
+      feedback.textContent = message;
+      feedback.hidden = false;
+      container.append(feedback);
+      clearTimeout(feedbackTimer);
+      feedbackTimer = setTimeout(() => { feedback.hidden = true; }, 2500);
+    }
+
+    main.addEventListener("click", async (event) => {
+      const exportButton = event.target.closest("[data-recording-export]");
+      if (exportButton) {
+        exportButton.disabled = true;
+        try {
+          const response = await fetch(exportButton.dataset.recordingExport, {
+            method: "POST",
+            headers: { Accept: "application/json", "Content-Type": "application/json" },
+            body: "{}",
+          });
+          const result = await response.json();
+          if (!response.ok || !result.ok) throw new Error(result.message);
+          exportButton.textContent = result.added ? "נוסף לגיליון" : "כבר קיים בגיליון";
+          showFeedback(result.message);
+        } catch (error) {
+          exportButton.disabled = false;
+          showFeedback(error instanceof SyntaxError || !error.message ? "לא ניתן לעדכן את גיליון האולפן כרגע" : error.message);
+        }
+        return;
+      }
+      const smsButton = event.target.closest("[data-open-sms]");
+      if (smsButton) {
+        smsButton.nextElementSibling.showModal();
+        return;
+      }
+      const button = event.target.closest("[data-copy-button]");
+      if (!button) return;
+      const row = button.closest("[data-copy-row]");
+      const parts = Array.from(row.querySelectorAll("[data-copy-part]")).filter((part) => part.closest("[data-copy-row]") === row);
+      const text = parts.map((part) => part.hasAttribute("data-copy-verbatim") ? part.textContent : part.textContent.trim()).filter(Boolean).join("\t");
+      if (!text) return;
+      try {
+        await copyText(text);
+        showFeedback("הועתק ללוח", button.closest("dialog") || main);
+      } catch {
+        showFeedback("ההעתקה נכשלה", button.closest("dialog") || main);
+      }
+    });
+  }
+
+  async function copyText(text) {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch {
+        // Try the selection-based fallback when clipboard access is blocked.
+      }
+    }
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.className = "visually-hidden";
+    const active = document.activeElement;
+    document.body.append(textarea);
+    textarea.select();
+    try {
+      if (!document.execCommand("copy")) throw new Error("Copy unavailable");
+    } finally {
+      textarea.remove();
+      active?.focus();
+    }
+  }
+
+  function renderRow(customer) {
+    const row = document.createElement("tr");
+    const name = row.insertCell();
+    name.className = "business";
+    const open = textNode("a", customer.business_name || "שם עסק לא זמין");
+    open.href = main.dataset.customerUrl.replace("__ORDER__", encodeURIComponent(customer.order_number));
+    open.dir = "auto";
+    name.append(open, textNode("bdi", customer.order_number, "order-id"));
+    row.addEventListener("click", (event) => {
+      if (!event.target.closest("a") && !window.getSelection()?.toString()) open.click();
+    });
+
+    const fields = [
+      ["כתובת", textNode("bdi", customer.address)],
+      ["דומיין", textNode("bdi", customer.domain_number)],
+      ["נוצר בתאריך", textNode("bdi", formattedDate(customer.created_at), "table-date")],
+      ["מתואם לתאריך", textNode("bdi", formattedDate(customer.scheduled_date), "table-date")],
+      ["סטטוס", statusBadge(customer.status)],
+      ["טכנאי", textNode("bdi", customer.technician_name)],
+    ];
+    for (const [label, value] of fields) {
+      const cell = row.insertCell();
+      cell.dataset.label = label;
+      cell.append(value);
+    }
+    return row;
+  }
+
+  async function fetchCustomers(params, signal) {
+    const searchParams = new URLSearchParams(params);
+    const response = await fetch(searchParams.size ? `${endpoint}?${searchParams}` : endpoint, {
+      signal,
+      headers: { Accept: "application/json" },
+    });
+    const data = await response.json();
+    if (response.ok) return data;
+
+    const error = new Error(data.message || "טעינת הלקוחות נכשלה");
+    error.retryable = response.status === 429 || response.status >= 500;
+    if (response.status === 429) {
+      const header = response.headers.get("Retry-After") || "60";
+      const milliseconds = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+      error.retryAfter = Number.isFinite(milliseconds) ? Math.max(milliseconds, 1000) : 60000;
+    }
+    throw error;
+  }
+
+  function errorMessage(error) {
+    return typeof error.retryable === "boolean" ? error.message : "טעינת הלקוחות נכשלה";
+  }
+
+  function renderOrders(body, rendered, customers) {
+    const visibleIds = new Set();
+    let position = body.firstElementChild;
+    for (const customer of customers) {
+      const orderId = customer.order_id ?? customer.order_number;
+      const previous = rendered.get(orderId);
+      let row = previous?.row;
+      if (previous?.customer !== customer) {
+        row = renderRow(customer);
+        if (previous) {
+          const wasFocused = previous.row.contains(document.activeElement);
+          if (position === previous.row) position = row;
+          previous.row.replaceWith(row);
+          if (wasFocused) row.querySelector("a").focus();
+        }
+        rendered.set(orderId, { customer, row });
+      }
+      if (row !== position) body.insertBefore(row, position);
+      position = row.nextElementSibling;
+      visibleIds.add(orderId);
+    }
+    for (const [orderId, { row }] of rendered) {
+      if (visibleIds.has(orderId)) continue;
+      row.remove();
+      rendered.delete(orderId);
+    }
+  }
+
+  function filtersActive() {
+    return Boolean(technicianFilter.value || statusFilter.value || scheduledFilter.value);
+  }
+
+  function updateList() {
+    if (query) {
+      updateSearch();
+      return;
+    }
+    const matches = matchingCustomers(listOrders.values());
+    const count = matches.length;
+    const initialLoading = listLoading && count === 0;
+    renderOrders(rows, renderedOrders, matches);
+    rows.hidden = false;
+    searchRows.hidden = true;
+    table.hidden = count === 0;
+    results.setAttribute("aria-busy", String(initialLoading));
+    message.hidden = count > 0 && !listError;
+    statusMessage.textContent = initialLoading ? "טוען לקוחות…" :
+      listError ? errorMessage(listError) :
+        filtersActive() ? "לא נמצאו לקוחות שמתאימים לסינון" : "אין לקוחות בעמוד זה";
+    retry.hidden = !listError || listError.retryable === false;
+    pagination.hidden = count === 0;
+    summary.textContent = listLoading && !listComplete ? `${count} לקוחות · טוען לקוחות נוספים…` : `${count} לקוחות`;
+    next.hidden = true;
+  }
+
+  function revealNextPage() {
+    if (!query) return;
+    searchLimit += pageSize;
+    updateSearch();
+  }
+
+  async function loadList() {
+    if (listLoading || listComplete) return;
+    listError = null;
+    listLoading = true;
+    updateList();
+    try {
+      while (!listComplete) {
+        let data;
+        try {
+          data = await fetchCustomers(listCursor ? { after: listCursor } : {});
+        } catch (error) {
+          if (!error.retryAfter) throw error;
+          await wait(error.retryAfter);
+          continue;
+        }
+        const nextCursor = data.next_after;
+        if (nextCursor !== null && (typeof nextCursor !== "string" || !nextCursor || receivedCursors.has(nextCursor))) {
+          throw new Error("Invalid pagination cursor");
+        }
+        for (const customer of data.customers) {
+          listOrders.set(customer.order_id, customer);
+          addFilterOptions(customer);
+        }
+        listCursor = nextCursor;
+        listComplete = nextCursor === null;
+        if (nextCursor) receivedCursors.add(nextCursor);
+        updateList();
+        if (!listComplete) await wait(backgroundRequestInterval);
+      }
+    } catch (error) {
+      listError = error;
+    } finally {
+      listLoading = false;
+      updateList();
+    }
+  }
+
+  function updateSearch() {
+    if (!query) return;
+    const usesList = queryField !== "order_number";
+    const candidates = new Map(exactMatches.map((customer) => [customer.order_number, customer]));
+    if (usesList) {
+      const matchesQuery = customerSearch(query, queryField);
+      for (const customer of listOrders.values()) {
+        if (!candidates.has(customer.order_number) && matchesQuery(customer)) {
+          candidates.set(customer.order_number, customer);
+        }
+      }
+    }
+    const matches = matchingCustomers(candidates.values());
+    const visible = matches.slice(0, searchLimit);
+    const count = visible.length;
+    const loading = Boolean(searchRequest || (usesList && listLoading));
+    const error = searchError || (usesList ? listError : null);
+    renderOrders(searchRows, renderedSearchOrders, visible);
+    rows.hidden = true;
+    searchRows.hidden = false;
+    table.hidden = count === 0;
+    results.setAttribute("aria-busy", String(loading && count === 0));
+    message.hidden = count > 0 && !error;
+    const noResults = usesList ? "לא נמצאו תוצאות לחיפוש" : "לא נמצאה הזמנה עם המספר שהוזן";
+    statusMessage.textContent = error ? errorMessage(error) : loading ? "טוען לקוחות…" :
+      candidates.size && filtersActive() ? "לא נמצאו לקוחות שמתאימים לסינון" : noResults;
+    retry.hidden = !error || error.retryable === false;
+    pagination.hidden = count === 0;
+    next.hidden = matches.length <= count;
+    summary.textContent = `תוצאות: ${matches.length}`;
+  }
+
+  async function lookupOrder() {
+    const controller = new AbortController();
+    searchRequest = controller;
+    searchError = null;
+    updateSearch();
+
+    try {
+      const data = await fetchCustomers({ order_number: query }, controller.signal);
+      if (searchRequest !== controller) return;
+      exactMatches = data.customers;
+      exactMatches.forEach(addFilterOptions);
+    } catch (error) {
+      if (searchRequest === controller) searchError = error;
+    } finally {
+      if (searchRequest === controller) {
+        searchRequest = null;
+        updateSearch();
+      }
+    }
+  }
+
+  search.addEventListener("submit", (event) => {
+    event.preventDefault();
+    searchRequest?.abort();
+    searchRequest = null;
+    query = input.value.trim();
+    queryField = searchField.value;
+    exactMatches = [];
+    searchError = null;
+    searchLimit = pageSize;
+    clear.hidden = !query;
+    const orderNumberFormat = /^(?:ORD-[0-9]{4}-)?[0-9]{1,12}$/i;
+    if (query && (queryField === "order_number" || (queryField === "all" && orderNumberFormat.test(query)))) {
+      lookupOrder();
+    } else {
+      updateList();
+    }
+  });
+  function updateFilters() {
+    const calendar = scheduledFilter.value === "calendar";
+    scheduledDateField.hidden = !calendar;
+    if (!calendar) scheduledDate.value = "";
+    clearFilters.disabled = !filtersActive();
+    searchLimit = pageSize;
+    updateList();
+  }
+
+  filters.addEventListener("change", updateFilters);
+  clearFilters.addEventListener("click", () => {
+    technicianFilter.value = "";
+    statusFilter.value = "";
+    scheduledFilter.value = "";
+    technicianFilter.focus();
+    updateFilters();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && scheduledFilter.value === "today") {
+      updateList();
+    }
+  });
+  input.addEventListener("input", () => {
+    if (query && !input.value.trim()) search.requestSubmit();
+  });
+  clear.addEventListener("click", () => {
+    input.value = "";
+    input.focus();
+    search.requestSubmit();
+  });
+  next.addEventListener("click", revealNextPage);
+  retry.addEventListener("click", () => {
+    if (query && searchError) {
+      lookupOrder();
+    } else {
+      loadList();
+    }
+  });
+  window.addEventListener("scroll", () => {
+    if (!next.hidden && next.getBoundingClientRect().top <= window.innerHeight + 250) {
+      revealNextPage();
+    }
+  }, { passive: true });
+  const controlsObserver = new ResizeObserver(() => {
+    table.style.setProperty("--customer-controls-height", `${customerControls.getBoundingClientRect().height}px`);
+  });
+  controlsObserver.observe(customerControls);
+  loadList();
+})();

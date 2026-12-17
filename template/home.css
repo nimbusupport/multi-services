@@ -574,6 +574,18 @@ body.is-page-loading {
 .theme-portals .card-icon { color: #14718d; }
 .theme-services .card-hero { background: linear-gradient(135deg, #183a70 0%, #2c65b6 56%, #5e93ea 100%); }
 .theme-services .card-icon { color: #2f60af; }
+.theme-nimbus-central .card-hero {
+  display: block;
+  overflow: hidden;
+  background: radial-gradient(ellipse at center, #c5c2b8, #a39f96);
+}
+.theme-nimbus-central .card-hero img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.theme-nimbus-central h2 { text-align: right; }
 .theme-dashboard-tickets .card-hero { background: linear-gradient(135deg, #8a4c10 0%, #d27f16 58%, #f2a43a 100%); }
 .theme-dashboard-tickets .card-icon { color: #b76a17; }
 .theme-dashboard-reports .card-hero { background: linear-gradient(135deg, #0b6458 0%, #15917c 55%, #32b29c 100%); }

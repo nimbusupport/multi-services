@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nimbus 360 Central</title>
+  <link rel="icon" type="image/jpeg" href="/favicon/favicon.jpg">
+  <link rel="stylesheet" href="{{ url_for('static', filename='nimbus_360.css') }}">
+  <script src="{{ url_for('static', filename='nimbus_360.js') }}" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="back-link" href="{{ url_for('home') }}"><span aria-hidden="true">→</span> לדאשבורד</a>
+      <button class="theme-toggle" type="button" id="theme-toggle" aria-label="מעבר למצב כהה" aria-pressed="false">
+        <span class="theme-moon" aria-hidden="true">☾</span><span class="theme-sun" aria-hidden="true">☀</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace" data-endpoint="{{ url_for('nimbus_360_central_data') }}"
+        data-customer-url="{{ url_for('nimbus_360_customer', order_number='__ORDER__') }}">
+    <div class="page-heading">
+      <h1><bdi>Nimbus 360 Central</bdi></h1>
+      {% if nav_can_access_sms or nav_can_access_bot or nav_can_access_f2m or nav_can_access_recordings or nav_can_access_human_service or nav_can_access_recording_storage %}
+      <nav class="service-links" aria-label="קיצורי דרך לשירותים">
+        {% if nav_can_access_sms %}<a href="{{ url_for('sms_page') }}">SMS</a>{% endif %}
+        {% if nav_can_access_bot %}<a href="{{ url_for('bot_page') }}">מוקד בוט</a>{% endif %}
+        {% if nav_can_access_f2m %}<a href="{{ url_for('f2m_page') }}">F2M</a>{% endif %}
+        {% if nav_can_access_recordings %}<a href="{{ url_for('record_page') }}">הקלטות פתיח</a>{% endif %}
+        {% if nav_can_access_human_service %}<a href="{{ url_for('human_service_page') }}">מוקד אנושי</a>{% endif %}
+        {% if nav_can_access_recording_storage %}<a href="{{ url_for('recording_storage_page') }}">אחסון הקלטות</a>{% endif %}
+      </nav>
+      {% endif %}
+    </div>
+
+    <section class="customers" aria-labelledby="customers-title">
+      <div class="customer-controls" id="customer-controls">
+        <div class="toolbar">
+          <h2 id="customers-title">לקוחות</h2>
+          <form class="search" id="order-search" role="search">
+            <div class="search-field">
+              <label for="search-field">חיפוש לפי</label>
+              <select id="search-field" name="field">
+                <option value="all">כל השדות</option>
+                <option value="order_number">מספר הזמנה</option>
+                <option value="business_name">שם העסק</option>
+                <option value="phone">טלפון נייד</option>
+                <option value="address">כתובת</option>
+                <option value="domain_number">דומיין</option>
+              </select>
+            </div>
+            <div class="search-field">
+              <label for="search-value">ערך לחיפוש</label>
+              <input type="search" id="search-value" name="query" dir="auto" autocomplete="off" spellcheck="false">
+            </div>
+            <button class="primary" type="submit">חיפוש</button>
+            <button type="button" id="clear-search" hidden>ניקוי</button>
+          </form>
+        </div>
+
+        <div class="filters" id="order-filters" role="group" aria-label="סינון הזמנות">
+          <div class="filter-field">
+            <label for="technician-filter">טכנאי</label>
+            <select id="technician-filter"><option value="">כל הטכנאים</option></select>
+          </div>
+          <div class="filter-field">
+            <label for="status-filter">סטטוס</label>
+            <select id="status-filter"><option value="">כל הסטטוסים</option></select>
+          </div>
+          <div class="filter-field">
+            <label for="scheduled-filter">מתואם לתאריך</label>
+            <select id="scheduled-filter">
+              <option value="">כל התאריכים</option>
+              <option value="today">היום</option>
+              <option value="calendar">בחירת תאריך</option>
+            </select>
+          </div>
+          <div class="filter-field" id="scheduled-date-field" hidden>
+            <label for="scheduled-date-filter">תאריך</label>
+            <input id="scheduled-date-filter" type="date">
+          </div>
+          <button type="button" id="clear-filters" disabled>ניקוי סינון</button>
+        </div>
+      </div>
+
+      <div class="table-panel" id="customer-results" aria-busy="true">
+        <table id="customer-table" aria-labelledby="customers-title" hidden>
+          <thead><tr>
+            <th scope="col">שם העסק</th>
+            <th scope="col">כתובת</th>
+            <th scope="col">דומיין</th>
+            <th scope="col">נוצר בתאריך</th>
+            <th scope="col">מתואם לתאריך</th>
+            <th scope="col">סטטוס</th>
+            <th scope="col">טכנאי</th>
+          </tr></thead>
+          <tbody id="customer-rows"></tbody>
+          <tbody id="search-rows" hidden></tbody>
+        </table>
+        <div class="results-message" id="results-message">
+          <p id="results-status" role="status">טוען לקוחות…</p>
+          <button type="button" id="retry" hidden>טעינה מחדש</button>
+        </div>
+      </div>
+
+      <footer class="pagination" id="pagination" hidden>
+        <span id="page-summary" aria-live="polite"></span>
+        <button type="button" id="next-page" hidden>הבא</button>
+      </footer>
+    </section>
+  </main>
+
+</body>
+</html>
