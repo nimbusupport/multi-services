@@ -32,7 +32,7 @@ def build_row(card, sku):
         card["order_number"].rsplit("-", 1)[1],
         "",
         order_date,
-        nimbus_forms.SKU_FEATURES[sku],
+        nimbus_forms.SKU_FEATURES[sku].removeprefix("הקלטת פתיח "),
         "",
         "",
         "",
