@@ -38,6 +38,7 @@ SKU_FEATURES = {
 }
 SMS_SKUS = {"HOT-000049", "HOT-000513"}
 RECORDING_OPENING_SKUS = {"HOT-000484", "HOT-000485", "HOT-000486", "HOT-000487"}
+INACTIVE_ASSIGNMENT_STATUSES = {"cancelled", "canceled", "rescheduled"}
 
 
 class FormsConfigurationError(Exception):
@@ -149,13 +150,28 @@ def normalize_order(record, *, prefer_order_status=False):
 
     assignment = max(
         (item for item in installation.get("assignments") or []
-         if item.get("status") not in {"cancelled", "canceled", "rescheduled"}),
+         if item.get("status") not in INACTIVE_ASSIGNMENT_STATUSES),
         key=lambda item: (
             bool(confirmed_id and item.get("assignment_id") == confirmed_id),
             date_sort_key(item.get("assigned_at")),
         ),
         default={},
     )
+
+    technician_assignment = assignment
+    if not assignment.get("technician_name"):
+        # Forms retains technician names on cancelled and rescheduled assignments.
+        _, technician_assignment = max(
+            ((site, item) for site in installations for item in site.get("assignments") or []),
+            key=lambda pair: (
+                bool(pair[1].get("technician_name")),
+                pair[1].get("status") not in INACTIVE_ASSIGNMENT_STATUSES,
+                pair[0] is installation,
+                bool(confirmed_id and pair[1].get("assignment_id") == confirmed_id),
+                date_sort_key(pair[1].get("assigned_at")),
+            ),
+            default=({}, assignment),
+        )
 
     status = order.get("status") if prefer_order_status else installation.get("status")
     if order.get("signature_status") == "completed":
@@ -168,8 +184,10 @@ def normalize_order(record, *, prefer_order_status=False):
         "domain_number": telephony.get("domain_number"),
         "created_at": order.get("created_at"),
         "scheduled_date": installation.get("scheduled_date") or assignment.get("scheduled_date"),
+        "signature_completed_at": order.get("signature_completed_at"),
+        "assigned_at": technician_assignment.get("assigned_at"),
         "status": status or installation.get("status") or order.get("status") or assignment.get("status"),
-        "technician_name": assignment.get("technician_name"),
+        "technician_name": technician_assignment.get("technician_name"),
         "phone": customer.get("contact_phone") or installation.get("contact_phone") or branch.get("contact_phone") or customer.get("business_phone") or branch.get("phone"),
     }
 
@@ -252,7 +270,6 @@ def customer_card_from_record(record, card=None):
     return {
         **card,
         "project_number": order.get("project_number"),
-        "signature_completed_at": order.get("signature_completed_at"),
         "business_email": customer.get("business_email"),
         "branch_name": branch.get("branch_name"),
         "branch_phone": branch.get("phone"),

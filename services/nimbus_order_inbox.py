@@ -10,7 +10,7 @@ INITIAL_PAGE_SIZE = 50
 CONTINUATION_PAGE_SIZE = 100
 SUMMARY_FIELDS = (
     "order_number", "business_name", "address", "domain_number", "created_at",
-    "scheduled_date", "status", "technician_name", "phone",
+    "scheduled_date", "signature_completed_at", "status", "technician_name", "phone",
 )
 SUMMARY_SELECT = ",".join(("id", "order_id", "customer_domain", *(f"{key}:card->{key}" for key in SUMMARY_FIELDS)))
 

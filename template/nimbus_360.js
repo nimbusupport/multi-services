@@ -230,7 +230,7 @@
     return Array.from(customers).filter((customer) =>
       (!technician || technicianName(customer) === technician) &&
       (!status || statusText(customer.status) === status) &&
-      (!scheduled || dateKey(customer.scheduled_date) === scheduled)
+      (!scheduled || dateKey(customer.signature_completed_at) === scheduled)
     );
   }
 
@@ -393,7 +393,7 @@
       ["כתובת", textNode("bdi", customer.address)],
       ["דומיין", renderDomain(customer)],
       ["נוצר בתאריך", textNode("bdi", formattedDate(customer.created_at), "table-date")],
-      ["מתואם לתאריך", textNode("bdi", formattedDate(customer.scheduled_date), "table-date")],
+      ["תואם בתאריך", textNode("bdi", formattedDate(customer.signature_completed_at), "table-date")],
       ["סטטוס", statusBadge(customer.status)],
       ["טכנאי", textNode("bdi", customer.technician_name)],
     ];
