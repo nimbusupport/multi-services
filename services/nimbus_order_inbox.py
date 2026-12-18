@@ -100,14 +100,18 @@ def find(request, query, *, single=False):
     return [summary(row, row["card"]) for row in rows]
 
 
-def update_customer_domain(request, order_number, domain):
+def update_customer_domain(request, order_number, domain, *, order_id=None):
     filters = {"order_number": f"eq.{order_number}"}
-    rows = request("GET", TABLE, params={**filters, "select": "id", "order": "id.desc", "limit": 1}).json()
-    if not rows:
-        return None
+    if order_id is None:
+        rows = request("GET", TABLE, params={**filters, "select": "id", "order": "id.desc", "limit": 1}).json()
+        if not rows:
+            return None
+        filters["id"] = f"eq.{rows[0]['id']}"
+    else:
+        filters["order_id"] = f"eq.{order_id}"
     rows = request(
         "PATCH", TABLE,
-        params={**filters, "id": f"eq.{rows[0]['id']}", "select": "customer_domain"},
+        params={**filters, "select": "customer_domain"},
         json_body={"customer_domain": domain}, prefer="return=representation",
     ).json()
     return rows[0]["customer_domain"] if rows else None

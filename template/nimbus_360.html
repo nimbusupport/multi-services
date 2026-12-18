@@ -20,6 +20,32 @@
 
   <main class="workspace" data-endpoint="{{ url_for('nimbus_360_central_data') }}"
         data-customer-url="{{ url_for('nimbus_360_customer', order_number='__ORDER__') }}">
+    {% if can_edit_domain %}
+      <template id="domain-editor" data-action="{{ url_for('nimbus_360_customer_domain', order_number='__ORDER__') }}">
+        <div class="domain-display" data-domain-display>
+          <bdi dir="ltr" data-domain-value></bdi>
+          <button type="button" class="copy-row" data-domain-edit aria-label="עריכת דומיין" title="עריכת דומיין">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m14 6 4 4M4 20l4.5-1L20 7.5a2.8 2.8 0 0 0-4-4L4.5 15z"/>
+            </svg>
+          </button>
+        </div>
+        <form class="domain-editor" data-domain-form hidden>
+          <input type="text" name="customer_domain" maxlength="255" dir="ltr" aria-label="דומיין" autocomplete="off">
+          <button type="submit" class="copy-row domain-save" aria-label="שמירת דומיין" title="שמירת דומיין">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m5 12 4 4L19 6"/>
+            </svg>
+          </button>
+          <button type="button" class="copy-row" data-domain-cancel aria-label="ביטול עריכה" title="ביטול עריכה">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18"/>
+            </svg>
+          </button>
+        </form>
+      </template>
+      <p class="copy-feedback" id="copy-feedback" role="status" hidden></p>
+    {% endif %}
     <div class="page-heading">
       <h1><bdi>Nimbus 360 Central</bdi></h1>
       {% if nav_can_access_sms or nav_can_access_bot or nav_can_access_f2m or nav_can_access_recordings or nav_can_access_human_service or nav_can_access_recording_storage %}

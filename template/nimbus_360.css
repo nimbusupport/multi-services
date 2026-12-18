@@ -282,9 +282,12 @@ tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
   color: var(--ink);
 }
 .domain-save { color: var(--success); }
+.customer-domain:has(.domain-editor:not([hidden])) { cursor: default; }
+.customer-domain .domain-editor input { width: 7rem; }
 @media (hover: hover) and (pointer: fine) {
   .card-field:not(:hover) [data-copy-button]:not(:focus-visible),
   .card-field:not(:hover) [data-domain-edit]:not(:focus-visible),
+  tr:not(:hover) .customer-domain [data-domain-edit]:not(:focus-visible),
   .card-items tr:not(:hover) .card-item-actions [data-copy-button]:not(:focus-visible),
   .sms-text-entry:not(:hover) [data-copy-button]:not(:focus-visible),
   .card-order-body:not(:hover) [data-copy-all]:not(:focus-visible) { opacity: 0; }

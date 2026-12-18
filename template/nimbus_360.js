@@ -25,6 +25,7 @@
   const scheduledDateField = byId("scheduled-date-field");
   const clearFilters = byId("clear-filters");
   const theme = byId("theme-toggle");
+  const domainEditor = byId("domain-editor");
   const themeKey = "nimbus-central-theme";
   const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
   const localDateTime = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
@@ -85,6 +86,78 @@
       // The theme still works when browser storage is unavailable.
     }
   });
+
+  let feedbackTimer;
+  function showFeedback(message, container = main) {
+    const feedback = byId("copy-feedback");
+    feedback.textContent = message;
+    feedback.hidden = false;
+    container.append(feedback);
+    clearTimeout(feedbackTimer);
+    feedbackTimer = setTimeout(() => { feedback.hidden = true; }, 2500);
+  }
+
+  function setupDomainEditor(domainField, { orderId, onSave } = {}) {
+    const display = domainField.querySelector("[data-domain-display]");
+    const value = domainField.querySelector("[data-domain-value]");
+    const edit = domainField.querySelector("[data-domain-edit]");
+    const copy = domainField.querySelector("[data-copy-button]");
+    const form = domainField.querySelector("[data-domain-form]");
+    const input = form.elements.customer_domain;
+    const save = form.querySelector('button[type="submit"]');
+    const cancel = form.querySelector("[data-domain-cancel]");
+
+    function closeEditor() {
+      form.hidden = true;
+      display.hidden = false;
+      edit.focus();
+    }
+
+    edit.addEventListener("click", () => {
+      input.value = input.defaultValue;
+      display.hidden = true;
+      form.hidden = false;
+      input.focus();
+      input.select();
+    });
+    form.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !save.disabled) closeEditor();
+    });
+    cancel?.addEventListener("click", closeEditor);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (save.disabled) return;
+      const domain = input.value.trim();
+      save.disabled = true;
+      if (cancel) cancel.disabled = true;
+      input.readOnly = true;
+      try {
+        const response = await fetch(form.action, {
+          method: "PATCH",
+          headers: { Accept: "application/json", "Content-Type": "application/json" },
+          body: JSON.stringify({ customer_domain: domain, order_id: orderId }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.message);
+        input.defaultValue = result.customer_domain;
+        value.textContent = result.customer_domain || "—";
+        value.classList.toggle("card-empty", !result.customer_domain);
+        if (result.customer_domain) value.removeAttribute("aria-label");
+        else value.setAttribute("aria-label", "אין מידע");
+        if (copy) copy.hidden = !result.customer_domain;
+        closeEditor();
+        onSave?.(result.customer_domain);
+        showFeedback("הדומיין נשמר");
+      } catch (error) {
+        showFeedback(error instanceof SyntaxError || !error.message ? "לא ניתן לעדכן את הדומיין כרגע" : error.message);
+        input.focus();
+      } finally {
+        input.readOnly = false;
+        save.disabled = false;
+        if (cancel) cancel.disabled = false;
+      }
+    });
+  }
 
   if (main.hasAttribute("data-customer-card")) {
     setupCustomerCard();
@@ -201,8 +274,7 @@
       });
     }
 
-    const feedback = byId("copy-feedback");
-    if (!feedback) return;
+    if (!byId("copy-feedback")) return;
 
     const panelButtons = main.querySelectorAll(".card-actions [aria-controls]");
     for (const button of panelButtons) {
@@ -226,72 +298,8 @@
       status.replaceWith(badge);
     }
 
-    let feedbackTimer;
-    function showFeedback(message, container = main) {
-      feedback.textContent = message;
-      feedback.hidden = false;
-      container.append(feedback);
-      clearTimeout(feedbackTimer);
-      feedbackTimer = setTimeout(() => { feedback.hidden = true; }, 2500);
-    }
-
     const domainField = main.querySelector("[data-domain-field]");
-    if (domainField) {
-      const display = domainField.querySelector("[data-domain-display]");
-      const value = domainField.querySelector("[data-domain-value]");
-      const edit = domainField.querySelector("[data-domain-edit]");
-      const copy = domainField.querySelector("[data-copy-button]");
-      const form = domainField.querySelector("[data-domain-form]");
-      const input = form.elements.customer_domain;
-      const save = form.querySelector('button[type="submit"]');
-
-      function closeEditor() {
-        form.hidden = true;
-        display.hidden = false;
-        edit.focus();
-      }
-
-      edit.addEventListener("click", () => {
-        input.value = input.defaultValue;
-        display.hidden = true;
-        form.hidden = false;
-        input.focus();
-        input.select();
-      });
-      form.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && !save.disabled) closeEditor();
-      });
-      form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        if (save.disabled) return;
-        const domain = input.value.trim();
-        save.disabled = true;
-        input.readOnly = true;
-        try {
-          const response = await fetch(form.action, {
-            method: "PATCH",
-            headers: { Accept: "application/json", "Content-Type": "application/json" },
-            body: JSON.stringify({ customer_domain: domain }),
-          });
-          const result = await response.json();
-          if (!response.ok || !result.ok) throw new Error(result.message);
-          input.defaultValue = result.customer_domain;
-          value.textContent = result.customer_domain || "—";
-          value.classList.toggle("card-empty", !result.customer_domain);
-          if (result.customer_domain) value.removeAttribute("aria-label");
-          else value.setAttribute("aria-label", "אין מידע");
-          copy.hidden = !result.customer_domain;
-          closeEditor();
-          showFeedback("הדומיין נשמר");
-        } catch (error) {
-          showFeedback(error instanceof SyntaxError || !error.message ? "לא ניתן לעדכן את הדומיין כרגע" : error.message);
-          input.focus();
-        } finally {
-          input.readOnly = false;
-          save.disabled = false;
-        }
-      });
-    }
+    if (domainField) setupDomainEditor(domainField);
 
     main.addEventListener("click", async (event) => {
       const exportButton = event.target.closest("[data-recording-export]");
@@ -378,12 +386,12 @@
     });
     name.append(open, textNode("bdi", customer.order_number, "order-id"));
     row.addEventListener("click", (event) => {
-      if (!event.target.closest("a") && !window.getSelection()?.toString()) open.click();
+      if (!event.target.closest("a, button, form") && !window.getSelection()?.toString()) open.click();
     });
 
     const fields = [
       ["כתובת", textNode("bdi", customer.address)],
-      ["דומיין", textNode("bdi", String(customer.domain_number ?? "") || "—")],
+      ["דומיין", renderDomain(customer)],
       ["נוצר בתאריך", textNode("bdi", formattedDate(customer.created_at), "table-date")],
       ["מתואם לתאריך", textNode("bdi", formattedDate(customer.scheduled_date), "table-date")],
       ["סטטוס", statusBadge(customer.status)],
@@ -395,6 +403,24 @@
       cell.append(value);
     }
     return row;
+  }
+
+  function renderDomain(customer) {
+    const domain = String(customer.domain_number ?? "");
+    if (!domainEditor || !customer.order_id) return textNode("bdi", domain || "—");
+
+    const field = document.createElement("div");
+    field.className = "customer-domain";
+    field.append(domainEditor.content.cloneNode(true));
+    field.querySelector("[data-domain-value]").textContent = domain || "—";
+    const form = field.querySelector("[data-domain-form]");
+    form.action = domainEditor.dataset.action.replace("__ORDER__", encodeURIComponent(customer.order_number));
+    form.elements.customer_domain.defaultValue = domain;
+    setupDomainEditor(field, {
+      orderId: customer.order_id,
+      onSave: (savedDomain) => updateCustomerDomains(new Map([[customer.order_id, savedDomain]])),
+    });
+    return field;
   }
 
   async function fetchCustomers(params, signal) {
@@ -572,23 +598,26 @@
     }
   }
 
+  function updateCustomerDomains(latest) {
+    const refreshDomain = (customer) => {
+      const domain = latest.get(customer.order_id);
+      return latest.has(customer.order_id) && domain !== customer.domain_number
+        ? { ...customer, domain_number: domain }
+        : customer;
+    };
+    for (const orderId of latest.keys()) {
+      const customer = listOrders.get(orderId);
+      if (customer) listOrders.set(orderId, refreshDomain(customer));
+    }
+    exactMatches = exactMatches.map(refreshDomain);
+    updateList();
+  }
+
   window.addEventListener("pageshow", async (event) => {
     if (!event.persisted || !openedOrderNumber) return;
     try {
       const data = await fetchCustomers({ order_number: openedOrderNumber });
-      const latest = new Map(data.customers.map((customer) => [customer.order_id, customer.domain_number]));
-      const refreshDomain = (customer) => {
-        const domain = latest.get(customer.order_id);
-        return latest.has(customer.order_id) && domain !== customer.domain_number
-          ? { ...customer, domain_number: domain }
-          : customer;
-      };
-      for (const orderId of latest.keys()) {
-        const customer = listOrders.get(orderId);
-        if (customer) listOrders.set(orderId, refreshDomain(customer));
-      }
-      exactMatches = exactMatches.map(refreshDomain);
-      updateList();
+      updateCustomerDomains(new Map(data.customers.map((customer) => [customer.order_id, customer.domain_number])));
     } catch {
       // A failed refresh leaves the restored list available.
     }

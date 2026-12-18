@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 from datetime import timezone
 from email.message import EmailMessage
 from zoneinfo import ZoneInfo
+from uuid import UUID
 from urllib.parse import quote, urlparse, urlunparse
 from xml.sax.saxutils import escape as xml_escape
 try:
@@ -8097,7 +8098,8 @@ def home():
 def nimbus_360_central():
     if not session.get("logged_in"):
         return redirect(url_for("login"))
-    return render_template("nimbus_360.html")
+    can_edit_domain = nimbus_order_inbox.enabled() and current_user_can_write()
+    return render_template("nimbus_360.html", can_edit_domain=can_edit_domain)
 
 
 @app.post("/api/nimbus-360/forms/orders")
@@ -8175,10 +8177,20 @@ def nimbus_360_customer_domain(order_number):
     domain = payload.get("customer_domain") if isinstance(payload, dict) else None
     if not nimbus_forms.ORDER_NUMBER.fullmatch(order_number) or not isinstance(domain, str) or len(domain) > 255 or "\x00" in domain:
         return api_error("ערך הדומיין או מספר ההזמנה אינם תקינים", 400, "invalid_customer_domain")
+    order_id = payload.get("order_id")
+    if order_id is not None:
+        try:
+            order_id = str(UUID(order_id)) if isinstance(order_id, str) else None
+        except ValueError:
+            order_id = None
+        if order_id is None:
+            return api_error("ערך הדומיין או מספר ההזמנה אינם תקינים", 400, "invalid_customer_domain")
     if not nimbus_order_inbox.enabled() or not supabase_ticketing_enabled():
         return api_error("לא ניתן לעדכן את הדומיין כרגע", 503, "domain_storage_unavailable")
     try:
-        saved_domain = nimbus_order_inbox.update_customer_domain(_supabase_request, order_number, domain.strip())
+        saved_domain = nimbus_order_inbox.update_customer_domain(
+            _supabase_request, order_number, domain.strip(), order_id=order_id,
+        )
     except (requests.RequestException, RuntimeError, ValueError) as exc:
         app.logger.warning("Nimbus customer domain update failed: %s", type(exc).__name__)
         return api_error("לא ניתן לעדכן את הדומיין כרגע", 502, "domain_update_failed")
