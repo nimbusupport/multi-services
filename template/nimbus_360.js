@@ -234,6 +234,64 @@
       feedbackTimer = setTimeout(() => { feedback.hidden = true; }, 2500);
     }
 
+    const domainField = main.querySelector("[data-domain-field]");
+    if (domainField) {
+      const display = domainField.querySelector("[data-domain-display]");
+      const value = domainField.querySelector("[data-domain-value]");
+      const edit = domainField.querySelector("[data-domain-edit]");
+      const copy = domainField.querySelector("[data-copy-button]");
+      const form = domainField.querySelector("[data-domain-form]");
+      const input = form.elements.customer_domain;
+      const save = form.querySelector('button[type="submit"]');
+
+      function closeEditor() {
+        form.hidden = true;
+        display.hidden = false;
+        edit.focus();
+      }
+
+      edit.addEventListener("click", () => {
+        input.value = input.defaultValue;
+        display.hidden = true;
+        form.hidden = false;
+        input.focus();
+        input.select();
+      });
+      form.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !save.disabled) closeEditor();
+      });
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (save.disabled) return;
+        const domain = input.value.trim();
+        save.disabled = true;
+        input.readOnly = true;
+        try {
+          const response = await fetch(form.action, {
+            method: "PATCH",
+            headers: { Accept: "application/json", "Content-Type": "application/json" },
+            body: JSON.stringify({ customer_domain: domain }),
+          });
+          const result = await response.json();
+          if (!response.ok || !result.ok) throw new Error(result.message);
+          input.defaultValue = result.customer_domain;
+          value.textContent = result.customer_domain || "—";
+          value.classList.toggle("card-empty", !result.customer_domain);
+          if (result.customer_domain) value.removeAttribute("aria-label");
+          else value.setAttribute("aria-label", "אין מידע");
+          copy.hidden = !result.customer_domain;
+          closeEditor();
+          showFeedback("הדומיין נשמר");
+        } catch (error) {
+          showFeedback(error instanceof SyntaxError || !error.message ? "לא ניתן לעדכן את הדומיין כרגע" : error.message);
+          input.focus();
+        } finally {
+          input.readOnly = false;
+          save.disabled = false;
+        }
+      });
+    }
+
     main.addEventListener("click", async (event) => {
       const exportButton = event.target.closest("[data-recording-export]");
       if (exportButton) {
@@ -261,9 +319,17 @@
       }
       const button = event.target.closest("[data-copy-button]");
       if (!button) return;
-      const row = button.closest("[data-copy-row]");
-      const parts = Array.from(row.querySelectorAll("[data-copy-part]")).filter((part) => part.closest("[data-copy-row]") === row);
-      const text = parts.map((part) => part.hasAttribute("data-copy-verbatim") ? part.textContent : part.textContent.trim()).filter(Boolean).join("\t");
+      let text;
+      if (button.hasAttribute("data-copy-all")) {
+        const rows = button.closest("table").tBodies[0].rows;
+        text = Array.from(rows, (row) => Array.from(row.cells, (cell) =>
+          cell.innerText.trim().replace(/\s*\n\s*/g, " ")
+        ).join("\t")).join("\n");
+      } else {
+        const row = button.closest("[data-copy-row]");
+        const parts = Array.from(row.querySelectorAll("[data-copy-part]")).filter((part) => part.closest("[data-copy-row]") === row);
+        text = parts.map((part) => part.hasAttribute("data-copy-verbatim") ? part.textContent : part.textContent.trim()).filter(Boolean).join("\t");
+      }
       if (!text) return;
       try {
         await copyText(text);

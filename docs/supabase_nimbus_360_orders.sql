@@ -9,6 +9,9 @@ create table if not exists public.nimbus_360_order_snapshots (
     card jsonb not null check (jsonb_typeof(card) = 'object')
 );
 
+alter table public.nimbus_360_order_snapshots
+    add column if not exists customer_domain text;
+
 create index if not exists nimbus_360_order_number_idx
     on public.nimbus_360_order_snapshots (order_number);
 create index if not exists nimbus_360_order_suffix_idx

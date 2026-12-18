@@ -16,6 +16,11 @@ ORDER_KEY = "nimbus_recording_export_order"
 BRANCH_KEY = "nimbus_recording_export_branch"
 
 
+def export_project_number(card):
+    number = card.get("project_number")
+    return "" if number is None else str(number).strip()
+
+
 def build_row(card, sku):
     order_date = ""
     if card.get("created_at"):
@@ -28,7 +33,7 @@ def build_row(card, sku):
         str(card.get("business_name") or ""),
         "",
         str(card.get("branch_phone") or ""),
-        str(card.get("project_number") or ""),
+        export_project_number(card),
         card["order_number"].rsplit("-", 1)[1],
         "",
         order_date,
@@ -153,6 +158,8 @@ def recording_candidates(cards):
 
     candidates = []
     for card in sorted(cards, key=order_date):
+        if not export_project_number(card):
+            continue
         name = branch_key(card.get("branch_name"))
         sku = next((item["recording_export_sku"] for item in card["features"] if item["recording_export_sku"]), None)
         if name and sku:

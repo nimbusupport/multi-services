@@ -8159,7 +8159,32 @@ def nimbus_360_customer(order_number):
     headers = {"Cache-Control": "no-store"}
     if retry_after:
         headers["Retry-After"] = retry_after
-    return render_template("nimbus_360_customer.html", card=card, error=error), status, headers
+    domain_edit_url = ""
+    if card is not None and nimbus_order_inbox.enabled() and current_user_can_write():
+        domain_edit_url = url_for("nimbus_360_customer_domain", order_number=order_number)
+    return render_template("nimbus_360_customer.html", card=card, error=error, domain_edit_url=domain_edit_url), status, headers
+
+
+@app.patch("/nimbus-360-central/customer/<order_number>/domain")
+def nimbus_360_customer_domain(order_number):
+    if not session.get("logged_in"):
+        return api_error("יש להתחבר כדי לערוך את הדומיין", 401, "login_required")
+    if not current_user_can_write():
+        return api_error("למשתמש זה מוגדרת הרשאת קריאה בלבד", 403, "access_denied")
+    payload = request.get_json(silent=True)
+    domain = payload.get("customer_domain") if isinstance(payload, dict) else None
+    if not nimbus_forms.ORDER_NUMBER.fullmatch(order_number) or not isinstance(domain, str) or len(domain) > 255 or "\x00" in domain:
+        return api_error("ערך הדומיין או מספר ההזמנה אינם תקינים", 400, "invalid_customer_domain")
+    if not nimbus_order_inbox.enabled() or not supabase_ticketing_enabled():
+        return api_error("לא ניתן לעדכן את הדומיין כרגע", 503, "domain_storage_unavailable")
+    try:
+        saved_domain = nimbus_order_inbox.update_customer_domain(_supabase_request, order_number, domain.strip())
+    except (requests.RequestException, RuntimeError, ValueError) as exc:
+        app.logger.warning("Nimbus customer domain update failed: %s", type(exc).__name__)
+        return api_error("לא ניתן לעדכן את הדומיין כרגע", 502, "domain_update_failed")
+    if saved_domain is None:
+        return api_error("לא נמצאה הזמנה עבור כרטיס הלקוח", 404, "order_not_found")
+    return jsonify({"ok": True, "customer_domain": saved_domain})
 
 
 @app.post("/nimbus-360-central/customer/<order_number>/recording-export/<sku>")
@@ -8190,6 +8215,8 @@ def nimbus_360_recording_export(order_number, sku):
         return api_error("לא ניתן לטעון את ההזמנה מ־Nimbus Forms כרגע", 502, "forms_unavailable")
     if not card or not any(item["recording_export_sku"] == sku for item in card["features"]):
         return api_error("הקלטת הפתיח לא נמצאה בהזמנה", 404, "recording_not_found")
+    if not nimbus_recording_sync.export_project_number(card):
+        return api_error("יש להזין מספר פרויקט בהזמנה לפני הוספתה לגיליון האולפן", 422, "project_number_missing")
     branch = nimbus_recording_sync.branch_key(card.get("branch_name"))
     if not branch:
         return api_error("שם הסניף חסר בהזמנה ולכן לא ניתן לבדוק כפילות", 422, "branch_name_missing")

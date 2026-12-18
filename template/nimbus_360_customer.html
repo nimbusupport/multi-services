@@ -9,8 +9,8 @@
   <script src="{{ url_for('static', filename='nimbus_360.js') }}" defer></script>
 </head>
 <body>
-  {% macro copy_button(label) -%}
-    <button type="button" class="copy-row" data-copy-button aria-label="העתקת {{ label }}" title="העתקה">
+  {% macro copy_button(label, all_rows=false, hidden=false) -%}
+    <button type="button" class="copy-row" data-copy-button{% if all_rows %} data-copy-all{% endif %}{% if hidden %} hidden{% endif %} aria-label="העתקת {{ label }}" title="{% if all_rows %}העתקת {{ label }}{% else %}העתקה{% endif %}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
         <rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>
       </svg>
@@ -38,24 +38,59 @@
     </div>
   {%- endmacro %}
 
-  {% macro items_table(items, empty_message, export_order='') -%}
+  {% macro domain_field(value, edit_url) -%}
+    {% if not edit_url %}
+      {{ field('דומיין', value, direction='ltr') }}
+    {% else %}
+      {% set filled = value is not none and value != '' %}
+      <div class="card-field" data-copy-row data-domain-field>
+        <dt>דומיין</dt>
+        <dd>
+          <div class="domain-display" data-domain-display>
+            <bdi dir="ltr" data-copy-part data-domain-value{% if not filled %} class="card-empty" aria-label="אין מידע"{% endif %}>{{ value if filled else '—' }}</bdi>
+            <span class="domain-actions">
+              {{ copy_button('דומיין', hidden=not filled) }}
+              <button type="button" class="copy-row" data-domain-edit aria-label="עריכת דומיין" title="עריכת דומיין">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m14 6 4 4M4 20l4.5-1L20 7.5a2.8 2.8 0 0 0-4-4L4.5 15z"/>
+                </svg>
+              </button>
+            </span>
+          </div>
+          <form class="domain-editor" data-domain-form action="{{ edit_url }}" hidden>
+            <input type="text" name="customer_domain" value="{{ value if filled else '' }}" maxlength="255" dir="ltr" aria-label="דומיין" autocomplete="off">
+            <button type="submit" class="copy-row domain-save" aria-label="שמירת דומיין" title="שמירת דומיין">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m5 12 4 4L19 6"/>
+              </svg>
+            </button>
+          </form>
+        </dd>
+      </div>
+    {% endif %}
+  {%- endmacro %}
+
+  {% macro items_table(items, empty_message, export_order=none) -%}
     {% if items %}
+      {% set show_features = export_order is not none %}
       <table class="card-items">
+        {% if not show_features %}<caption>{{ copy_button('כל פריטי ההזמנה', all_rows=true) }}</caption>{% endif %}
         <thead><tr>
           <th scope="col">מוצר / שירות</th>
-          <th scope="col">נוסח</th>
+          {% if show_features %}<th scope="col">נוסח</th>{% endif %}
           <th scope="col">מק״ט</th>
           <th scope="col">כמות</th>
-          <th scope="col"><span class="visually-hidden">העתקה</span></th>
+          {% if show_features %}<th scope="col"><span class="visually-hidden">העתקה</span></th>{% endif %}
         </tr></thead>
         <tbody>
           {% for item in items %}
             {% set item_name = item.name or item.feature %}
-            <tr data-copy-row>
+            <tr{% if show_features %} data-copy-row{% endif %}>
               <td data-label="מוצר / שירות">
                 {% if item_name %}<bdi data-copy-part>{{ item_name }}</bdi>{% else %}—{% endif %}
                 {% if item.feature and item.feature != item_name %}<span class="order-item-feature"><bdi>{{ item.feature }}</bdi></span>{% endif %}
               </td>
+              {% if show_features %}
               <td data-label="נוסח">
                 {% if item.is_sms %}
                   <button type="button" class="copy-row" data-open-sms aria-haspopup="dialog" aria-label="הצגת נוסח SMS" title="הצגת נוסח SMS">
@@ -79,13 +114,15 @@
                   </dialog>
                 {% else %}—{% endif %}
               </td>
+              {% endif %}
               <td data-label="מק״ט">
                 {% if item.sku %}<bdi data-copy-part>{{ item.sku }}</bdi>{% else %}—{% endif %}
               </td>
               <td data-label="כמות">
                 {% if item.quantity is not none %}<bdi data-copy-part>{{ item.quantity }}</bdi>{% else %}—{% endif %}
               </td>
-              <td>
+              {% if show_features %}
+              <td class="card-item-action-cell">
                 <div class="card-item-actions">
                   {% if export_order and item.recording_export_sku %}
                     <button type="button" class="recording-export" data-recording-export="{{ url_for('nimbus_360_recording_export', order_number=export_order, sku=item.recording_export_sku) }}">
@@ -95,6 +132,7 @@
                   {% if item_name or item.sku or item.quantity is not none %}{{ copy_button(item_name or item.sku or 'שורת הזמנה') }}{% endif %}
                 </div>
               </td>
+              {% endif %}
             </tr>
           {% endfor %}
         </tbody>
@@ -170,9 +208,10 @@
           <h2 id="business-title">פרטי העסק</h2>
           <dl>
             {{ field('שם העסק', card.business_name) }}
-            {{ field('דומיין', card.domain_number, direction='ltr') }}
+            {{ domain_field(card.domain_number, domain_edit_url) }}
             {{ field('מס׳ מוביל', card.phone_range, direction='ltr') }}
             {{ field('בדיד', card.discrete_phone_numbers|join(', '), direction='ltr') }}
+            {{ field('ח.פ', none) }}
             {{ field('שם הלקוח', card.contact_name) }}
             {{ field('טלפון נייד', card.phone, href='tel:', direction='ltr') }}
             {{ field('מייל', card.business_email, href='mailto:', direction='ltr') }}

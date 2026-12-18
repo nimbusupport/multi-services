@@ -12,7 +12,7 @@ SUMMARY_FIELDS = (
     "order_number", "business_name", "address", "domain_number", "created_at",
     "scheduled_date", "status", "technician_name", "phone",
 )
-SUMMARY_SELECT = ",".join(("id", "order_id", *(f"{key}:card->{key}" for key in SUMMARY_FIELDS)))
+SUMMARY_SELECT = ",".join(("id", "order_id", "customer_domain", *(f"{key}:card->{key}" for key in SUMMARY_FIELDS)))
 
 
 def enabled():
@@ -59,8 +59,15 @@ def save(request, snapshots):
     ).json()
 
 
-def summary(row):
-    return {**{key: row["card"].get(key) for key in SUMMARY_FIELDS}, "order_id": row["order_id"]}
+def with_customer_domain(card, row):
+    if row.get("customer_domain") is None:
+        return card
+    return {**card, "domain_number": row["customer_domain"]}
+
+
+def summary(row, card):
+    fields = with_customer_domain({key: card.get(key) for key in SUMMARY_FIELDS}, row)
+    return {**fields, "order_id": row["order_id"]}
 
 
 def page(request, after="0", *, limit, select="id,order_id,card"):
@@ -76,18 +83,31 @@ def page(request, after="0", *, limit, select="id,order_id,card"):
 def customer_page(request, after):
     limit = INITIAL_PAGE_SIZE if int(after) == 0 else CONTINUATION_PAGE_SIZE
     rows, cursor = page(request, after, limit=limit, select=SUMMARY_SELECT)
-    customers = [{key: row.get(key) for key in (*SUMMARY_FIELDS, "order_id")} for row in rows]
+    customers = [summary(row, row) for row in rows]
     return customers, cursor
 
 
 def find(request, query, *, single=False):
     field = "order_number" if nimbus_forms.ORDER_NUMBER.fullmatch(query) else "order_suffix"
     rows = request("GET", TABLE, params={
-        "select": "order_id,card",
+        "select": "order_id,card,customer_domain",
         field: f"eq.{query}",
         "order": "id.desc",
         **({"limit": 1} if single else {}),
     }).json()
     if single:
-        return rows[0]["card"] if rows else None
-    return [summary(row) for row in rows]
+        return with_customer_domain(rows[0]["card"], rows[0]) if rows else None
+    return [summary(row, row["card"]) for row in rows]
+
+
+def update_customer_domain(request, order_number, domain):
+    filters = {"order_number": f"eq.{order_number}"}
+    rows = request("GET", TABLE, params={**filters, "select": "id", "order": "id.desc", "limit": 1}).json()
+    if not rows:
+        return None
+    rows = request(
+        "PATCH", TABLE,
+        params={**filters, "id": f"eq.{rows[0]['id']}", "select": "customer_domain"},
+        json_body={"customer_domain": domain}, prefer="return=representation",
+    ).json()
+    return rows[0]["customer_domain"] if rows else None
