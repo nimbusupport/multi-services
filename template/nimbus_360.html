@@ -23,7 +23,7 @@
     {% if can_edit_domain %}
       <template id="domain-editor" data-action="{{ url_for('nimbus_360_customer_domain', order_number='__ORDER__') }}">
         <div class="domain-display" data-domain-display>
-          <bdi dir="ltr" data-domain-value></bdi>
+          <bdi dir="ltr" class="customer-domain-value" data-domain-value></bdi>
           <button type="button" class="copy-row" data-domain-edit aria-label="עריכת דומיין" title="עריכת דומיין">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="m14 6 4 4M4 20l4.5-1L20 7.5a2.8 2.8 0 0 0-4-4L4.5 15z"/>

@@ -282,6 +282,7 @@ tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
   color: var(--ink);
 }
 .domain-save { color: var(--success); }
+.customer-domain-value { white-space: nowrap; }
 .customer-domain:has(.domain-editor:not([hidden])) { cursor: default; }
 .customer-domain .domain-editor input { width: 7rem; }
 @media (hover: hover) and (pointer: fine) {

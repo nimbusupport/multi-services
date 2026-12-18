@@ -407,7 +407,9 @@
 
   function renderDomain(customer) {
     const domain = String(customer.domain_number ?? "");
-    if (!domainEditor || !customer.order_id) return textNode("bdi", domain || "—");
+    if (!domainEditor || !customer.order_id) {
+      return textNode("bdi", domain || "—", "customer-domain-value");
+    }
 
     const field = document.createElement("div");
     field.className = "customer-domain";
