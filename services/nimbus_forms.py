@@ -174,11 +174,7 @@ def normalize_order(record, *, prefer_order_status=False):
         )
 
     status = order.get("status") if prefer_order_status else installation.get("status")
-    technical_preparation = payload.get("technical_preparation")
-    if isinstance(technical_preparation, list):
-        # Saved snapshots and the status filter already use signature_completed for the done badge.
-        status = "signature_completed" if technical_preparation else "pending_installation"
-    elif order.get("signature_status") == "completed":
+    if order.get("signature_status") == "completed":
         status = "signature_completed"
 
     return {
