@@ -61,6 +61,7 @@
   let exactMatches = [];
   let searchError = null;
   let searchLimit = pageSize;
+  let openedOrderNumber;
 
   function applyTheme(dark) {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -370,6 +371,11 @@
     const open = textNode("a", customer.business_name || "שם עסק לא זמין");
     open.href = main.dataset.customerUrl.replace("__ORDER__", encodeURIComponent(customer.order_number));
     open.dir = "auto";
+    open.addEventListener("click", (event) => {
+      if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+        openedOrderNumber = customer.order_number;
+      }
+    });
     name.append(open, textNode("bdi", customer.order_number, "order-id"));
     row.addEventListener("click", (event) => {
       if (!event.target.closest("a") && !window.getSelection()?.toString()) open.click();
@@ -377,7 +383,7 @@
 
     const fields = [
       ["כתובת", textNode("bdi", customer.address)],
-      ["דומיין", textNode("bdi", customer.domain_number)],
+      ["דומיין", textNode("bdi", String(customer.domain_number ?? "") || "—")],
       ["נוצר בתאריך", textNode("bdi", formattedDate(customer.created_at), "table-date")],
       ["מתואם לתאריך", textNode("bdi", formattedDate(customer.scheduled_date), "table-date")],
       ["סטטוס", statusBadge(customer.status)],
@@ -565,6 +571,28 @@
       }
     }
   }
+
+  window.addEventListener("pageshow", async (event) => {
+    if (!event.persisted || !openedOrderNumber) return;
+    try {
+      const data = await fetchCustomers({ order_number: openedOrderNumber });
+      const latest = new Map(data.customers.map((customer) => [customer.order_id, customer.domain_number]));
+      const refreshDomain = (customer) => {
+        const domain = latest.get(customer.order_id);
+        return latest.has(customer.order_id) && domain !== customer.domain_number
+          ? { ...customer, domain_number: domain }
+          : customer;
+      };
+      for (const orderId of latest.keys()) {
+        const customer = listOrders.get(orderId);
+        if (customer) listOrders.set(orderId, refreshDomain(customer));
+      }
+      exactMatches = exactMatches.map(refreshDomain);
+      updateList();
+    } catch {
+      // A failed refresh leaves the restored list available.
+    }
+  });
 
   search.addEventListener("submit", (event) => {
     event.preventDefault();
