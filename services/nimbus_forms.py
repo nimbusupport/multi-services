@@ -298,6 +298,7 @@ def customer_card_from_record(record, card=None):
         "branch_phone": branch.get("phone"),
         "contact_name": branch.get("contact_name"),
         "phone_range": " – ".join(phone_range),
+        "phone_range_start": telephony.get("phone_range_start"),
         "discrete_phone_numbers": [
             str(number) for number in discrete_numbers
             if isinstance(number, (str, int)) and str(number).strip()
@@ -361,6 +362,7 @@ def normalize_card_item(item):
         feature = " · ".join(dict.fromkeys(value for value in (group, product_type) if value))
     return {
         "name": item.get("product_name") or catalog_name or item.get("catalog_name"),
+        "order_item_id": item.get("order_item_id"),
         "sku": sku,
         "feature": feature,
         "is_feature": key in SKU_FEATURES and key != "HOT-000007",

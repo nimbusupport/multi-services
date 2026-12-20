@@ -10,6 +10,9 @@ from datetime import datetime
 def install_import_stubs():
     if "gspread" not in sys.modules:
         gspread = types.ModuleType("gspread")
+        gspread.exceptions = types.ModuleType("gspread.exceptions")
+        gspread.exceptions.APIError = type("APIError", (Exception,), {})
+        sys.modules["gspread.exceptions"] = gspread.exceptions
         gspread.authorize = lambda creds: object()
         sys.modules["gspread"] = gspread
 
@@ -201,6 +204,7 @@ class SmsStatusDoneTests(unittest.TestCase):
         self.original_supabase_request = self.app_module._supabase_request
         self.original_supabase_url = self.app_module.SUPABASE_URL
         self.original_supabase_key = self.app_module.SUPABASE_KEY
+        self.app_module.SUPABASE_KEY = ""
         self.original_inforu_log_table = self.app_module.INFORU_LOG_TABLE
         self.original_inforu_did_column = self.app_module.INFORU_LOG_DID_COLUMN
         self.original_inforu_sent_at_column = self.app_module.INFORU_LOG_SENT_AT_COLUMN
@@ -238,11 +242,8 @@ class SmsStatusDoneTests(unittest.TestCase):
             os.environ["VERCEL"] = self.original_vercel
 
     def login(self):
-        return self.client.post(
-            "/login",
-            data={"username": "admin@nimbusip.com", "password": "secret123"},
-            follow_redirects=False,
-        )
+        with self.client.session_transaction() as session:
+            session.update(logged_in=True, username="admin@nimbusip.com", allowed_pages=["sms"])
 
     def test_app_log_path_uses_temp_directory_on_vercel(self):
         os.environ["VERCEL"] = "1"

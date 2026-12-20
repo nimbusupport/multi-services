@@ -38,6 +38,7 @@
   <div class="confirm-card">
     <h3>Are you sure?</h3>
     <p>Do you want to mark this recording as Done?</p>
+    <select id="record-feature" aria-label="בחירת פריט הקלטה" hidden></select>
     <div class="confirm-actions">
       <button id="confirm-no" class="confirm-btn ghost" type="button">No</button>
       <button id="confirm-yes" class="confirm-btn" type="button">Yes</button>
@@ -90,21 +91,29 @@ async function loadData() {
     });
 }
 
-function askBeforeDone(fileId, buttonEl) {
+function askBeforeDone(fileId, buttonEl, choices = []) {
     pendingDone = { fileId, buttonEl };
+    const select = document.getElementById("record-feature");
+    select.hidden = !choices.length;
+    select.replaceChildren(new Option("בחירת פריט הקלטה", ""));
+    for (const item of choices) select.add(new Option(`${item.name} (${item.feature_key})`, item.feature_key));
+    document.getElementById("confirm-yes").disabled = choices.length > 0;
+    select.onchange = () => { document.getElementById("confirm-yes").disabled = !select.value; };
     document.getElementById("confirm-modal").style.display = "flex";
 }
 
 async function markDone(fileId, buttonEl) {
     buttonEl.disabled = true;
     const res = await fetch(`/mark-done/${fileId}`, {
-        method: "POST"
+        method: "POST",
+        body: new URLSearchParams({feature_key: document.getElementById("record-feature").value})
     });
 
     if (!res.ok) {
         buttonEl.disabled = false;
-        const body = await res.text();
-        alert("Failed to move file to Done folder: " + body);
+        const body = await res.json().catch(() => ({}));
+        if (body.choices) return askBeforeDone(fileId, buttonEl, body.choices);
+        alert(body.message || "Failed to move file to Done folder");
         return;
     }
 

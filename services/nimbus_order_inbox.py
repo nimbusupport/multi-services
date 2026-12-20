@@ -90,13 +90,17 @@ def customer_page(request, after):
 def find(request, query, *, single=False):
     field = "order_number" if nimbus_forms.ORDER_NUMBER.fullmatch(query) else "order_suffix"
     rows = request("GET", TABLE, params={
-        "select": "order_id,card,customer_domain",
+        "select": ("order_id,card,customer_domain,receipts:nimbus_360_feature_status(feature_key)"
+                   if single else "order_id,card,customer_domain"),
         field: f"eq.{query}",
         "order": "id.desc",
         **({"limit": 1} if single else {}),
     }).json()
     if single:
-        return with_customer_domain(rows[0]["card"], rows[0]) if rows else None
+        if not rows:
+            return None
+        from services.nimbus_features import with_status
+        return with_status(with_customer_domain(rows[0]["card"], rows[0]), rows[0].get("receipts") or [])
     return [summary(row, row["card"]) for row in rows]
 
 

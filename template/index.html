@@ -62,6 +62,7 @@ CSV Download
 
 <button class="btn-ghost" onclick="selectAll(true)">Select All</button>
 <button class="btn-ghost" onclick="selectAll(false)">Clear Selection</button>
+<button type="button" class="btn-ghost" id="draft-selected" onclick="draftSelected(this)" title="העברת ההזמנות המסומנות לטיוטות" disabled>Draft</button>
 
 <button class="btn-ghost" onclick="openInforuLog()">
 <span class="dot dot-blue"></span>
@@ -199,7 +200,11 @@ Loaded: 0
 <span class="dot dot-blue"></span>
 Selected: 0
 </div>
+<button type="button" class="btn-ghost" id="complete-cgr" hidden>השלמת עדכון NumberCGRT</button>
+<button type="button" class="btn-ghost" id="toggle-drafts" aria-expanded="false" aria-controls="sms-drafts">טיוטות (0)</button>
 </div>
+<section id="sms-drafts" hidden aria-label="טיוטות SMS"></section>
+<p class="hint">אפשר לערוך את נוסח ה־SMS לפני ההקמה. העריכה זמנית ואינה משנה את ההזמנה המקורית. טיוטה מסתירה את ההזמנה לכל המשתמשים ואינה שומרת את העריכה.</p>
 
 <div class="card" id="inforuLogCard" style="display:none">
 <div class="log-header">

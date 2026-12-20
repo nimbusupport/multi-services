@@ -155,6 +155,7 @@ function setCounts(){
     `<span class="dot dot-amber"></span> נטענו: ${loadedData.length}`;
 
   const selected = loadedData.filter(x => x.checked).length;
+  document.getElementById("draft-selected").disabled = !selected || changingDraft || smsCreationRunning;
   document.getElementById("selectedPill").innerHTML =
     `<span class="dot dot-blue"></span> מסומנים: ${selected}`;
 }
@@ -196,9 +197,9 @@ function refreshAllInforuSentFlags(){
   loadedData.forEach(refreshInforuSentFlag);
 }
 
-function syncDidInputState(sheetRow){
-  const item = loadedData.find(entry => entry.sheet_row === sheetRow);
-  const input = document.querySelector(`input[data-did-row="${sheetRow}"]`);
+function syncDidInputState(idx){
+  const item = loadedData[idx];
+  const input = document.querySelector(`input[data-did-row="${idx}"]`);
   if(!item || !input){
     return;
   }
@@ -256,6 +257,74 @@ async function lookupSmsDomain(){
   }
 }
 
+let unallocatedSms = [];
+let changingDraft = false;
+
+function renderDrafts(drafts){
+  const panel = document.getElementById("sms-drafts");
+  const toggle = document.getElementById("toggle-drafts");
+  toggle.textContent = `טיוטות (${drafts.length})`;
+  panel.replaceChildren();
+  if(!drafts.length) panel.textContent = "אין טיוטות";
+  for(const draft of drafts){
+    const row = document.createElement("div");
+    row.className = "sms-draft-entry";
+    const name = document.createElement("span");
+    name.textContent = ["טיוטה", draft.customer_name, draft.order_number].filter(Boolean).join(" · ");
+    const restore = document.createElement("button");
+    restore.className = "btn-ghost";
+    restore.textContent = "החזרה לממתינים";
+    restore.onclick = () => changeDraft(draft.draft_key, false, restore);
+    row.append(name, restore);
+    panel.append(row);
+  }
+}
+
+function draftSelected(button){
+  const keys = [...new Set(getSelected().map(item => item.draft_key))];
+  if(keys.length) return changeDraft(keys, true, button);
+}
+
+async function changeDraft(key, draft, button){
+  if(changingDraft || smsCreationRunning) return;
+  const bulk = Array.isArray(key);
+  const keys = new Set(bulk ? key : [key]);
+  changingDraft = true;
+  button.disabled = true;
+  setCounts();
+  try{
+    const response = await fetch("/sms/draft", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(bulk ? {draft_keys:key, draft} : {draft_key:key, draft})
+    });
+    const result = await readJsonResponse(response);
+    if(!response.ok || !result.ok) throw new Error(result.message || "עדכון הטיוטה נכשל");
+    if(draft){
+      loadedData = loadedData.filter(item => !keys.has(item.draft_key));
+      renderTable();
+      if(bulk) showAppSuccess(`הזמנות שהועברו לטיוטות: ${keys.size}`);
+    }
+    await loadData();
+  }catch(error){
+    showAppNotice(formatErrorMessage(error), "error");
+  }finally{
+    changingDraft = false;
+    button.disabled = false;
+    setCounts();
+  }
+}
+
+function smsRowKey(item){
+  return item.order_id ? `${item.order_id}/${item.feature_key}` : `${item.sheet_row}/${item.draft_key}`;
+}
+
+function showUnallocated(items){
+  unallocatedSms = items;
+  const button = document.getElementById("complete-cgr");
+  button.hidden = !items.length;
+  button.textContent = `השלמת עדכון NumberCGRT (${items.length})`;
+}
+
 /* Load data */
 async function loadData() {
   for(let attempt = 0; attempt < 2; attempt += 1){
@@ -267,18 +336,23 @@ async function loadData() {
       }
       const data = Array.isArray(payload) ? payload : (payload.customers || []);
       setInforuSentNumbers(payload.inforu_sent_numbers || []);
+      renderDrafts(payload.drafts || []);
+      showUnallocated(payload.unallocated || []);
   
       if(!Array.isArray(data) || data.length === 0){
         loadedData = [];
         renderTable();
-        alert("אין לקוחות שממתינים לשירות סמס");
+        if(!payload.drafts?.length && !unallocatedSms.length) alert("אין לקוחות שממתינים לשירות סמס");
         return;
       }
   
+      const prior = new Map(loadedData.map(item => [smsRowKey(item), item]));
       loadedData = data.map(x => ({
         ...x,
-        domain: "",
-        did: "",
+        original_text: x.text,
+        text: prior.get(smsRowKey(x))?.original_text === x.text ? prior.get(smsRowKey(x)).text : x.text,
+        domain: x.domain || "",
+        did: x.did || "",
         inforu_sent: false,
         checked: false,
         fbLoading: false
@@ -309,7 +383,8 @@ function renderTable(){
       const name = (item.name || "").toLowerCase();
       const domain = (item.domain || "").toLowerCase();
       const did = (item.did || "").toLowerCase();
-      return name.includes(searchQuery) || domain.includes(searchQuery) || did.includes(searchQuery);
+      return name.includes(searchQuery) || domain.includes(searchQuery) || did.includes(searchQuery)
+        || (item.order_number || "").toLowerCase().includes(searchQuery);
     });
 
   filtered.forEach(({ item, idx }) => {
@@ -319,15 +394,17 @@ function renderTable(){
       <td class="right">
         <input type="checkbox"
           ${item.checked ? "checked" : ""}
-          onchange="toggleCheckedByRow(${item.sheet_row}, this.checked)" />
+          onchange="toggleCheckedByRow(${idx}, this.checked)" />
       </td>
 
       <td class="right">
         <div><b>${escapeHtml(item.name)}</b></div>
-        <div class="small">לקוח</div>
+        <div class="small">${item.source === "nimbus"
+          ? `Nimbus 360 · <bdi>${escapeHtml(item.order_number)}</bdi><br><bdi>${escapeHtml(item.feature_key.split(":")[0])}</bdi>`
+          : "לקוח"}</div>
 
         <button class="fb-mini ${item.fbLoading ? "disabled" : ""}"
-          type="button"
+          type="button" ${item.source === "nimbus" ? "hidden" : ""}
           title="משוך Domain/DID מ-Fireberry"
           onclick="fireberryFill(${idx})"
           ${item.fbLoading ? "disabled" : ""}>
@@ -337,26 +414,31 @@ function renderTable(){
       </td>
 
       <td class="right">
-        <div class="sms">${escapeHtml(item.text)}</div>
+        <textarea class="sms sms-editor" dir="auto" rows="4" aria-label="עריכת נוסח SMS"
+          oninput="updateSmsText(${idx}, this)"></textarea>
+        <button type="button" class="btn-ghost sms-reset" hidden onclick="resetSmsText(${idx}, this)">שחזור הנוסח המקורי</button>
       </td>
 
       <td class="right">
         <input class="input" placeholder="לדוגמה: 5555"
-          value="${escapeHtml(item.domain)}"
+          value="${escapeHtml(item.domain)}" ${item.confirmed ? "readonly" : ""}
           oninput="updateField(${idx}, 'domain', this.value)" />
       </td>
 
       <td class="right">
-       <input class="input ${item.inforu_sent ? 'did-sent' : ''}" data-did-row="${item.sheet_row}" placeholder="031234567"
+       <input class="input ${item.inforu_sent ? 'did-sent' : ''}" data-did-row="${idx}" placeholder="031234567" ${item.confirmed ? "readonly" : ""}
          value="${escapeHtml(item.did)}"
          oninput="updateField(${idx}, 'did', this.value)" />
       </td>
 
       <td class="right">
-        <span class="cgr-pill ${item.cgr_marked ? 'cgr-ok' : 'cgr-missing'}">
-          <span class="dot ${item.cgr_marked ? 'dot-green' : 'dot-amber'}"></span>
-          ${escapeHtml(item.numbercgr || "")}
-        </span>
+        <div class="sms-cgr-actions">
+          <span class="cgr-pill ${item.cgr_marked ? 'cgr-ok' : 'cgr-missing'}">
+            <span class="dot ${item.cgr_marked ? 'dot-green' : 'dot-amber'}"></span>
+            ${escapeHtml(item.numbercgr || "")}
+          </span>
+          <button type="button" class="btn-ghost sms-draft" onclick="changeDraft(loadedData[${idx}].draft_key, true, this)">טיוטה</button>
+        </div>
       </td>
 
       <td class="right">
@@ -364,10 +446,13 @@ function renderTable(){
       </td>
 
       <td class="right">
-        <span class="pill"><span class="dot dot-blue"></span> ${item.sheet_row}</span>
+        <span class="pill"><span class="dot dot-blue"></span> ${escapeHtml(item.sheet_row ?? "Nimbus")}</span>
       </td>
     `;
 
+    const editor = tr.querySelector(".sms-editor");
+    editor.value = item.text;
+    updateSmsText(idx, editor);
     tbody.appendChild(tr);
   });
 
@@ -375,11 +460,26 @@ function renderTable(){
 }
 
 /* Selection & updates */
+function updateSmsText(idx, editor){
+  const item = loadedData[idx];
+  item.text = editor.value;
+  const changed = item.text !== item.original_text;
+  editor.classList.toggle("edited", changed);
+  editor.nextElementSibling.hidden = !changed;
+}
+
+function resetSmsText(idx, button){
+  const editor = button.previousElementSibling;
+  editor.value = loadedData[idx].original_text;
+  updateSmsText(idx, editor);
+  editor.focus();
+}
+
 function updateField(idx, field, value){
   loadedData[idx][field] = value;
   if(field === "did"){
     refreshInforuSentFlag(loadedData[idx]);
-    syncDidInputState(loadedData[idx].sheet_row);
+    syncDidInputState(idx);
   }
 }
 
@@ -397,8 +497,8 @@ function getSelected(){
   return loadedData.filter(x => x.checked === true);
 }
 
-function toggleCheckedByRow(sheetRow, checked){
-  const item = loadedData.find(x => x.sheet_row === sheetRow);
+function toggleCheckedByRow(idx, checked){
+  const item = loadedData[idx];
   if(!item) return;
   item.checked = checked;
   setCounts();
@@ -795,14 +895,14 @@ async function exportSelected(){
     return;
   }
 
-  const emptyTextCount = selected.filter(x => !(x.text || "").trim()).length;
+  const emptyTextCount = selected.filter(x => !(x.original_text ?? x.text ?? "").trim()).length;
 
   const exportData = selected.map(x => ({
     Domain: (x.domain || "").trim(),
     DID: (x.did || "").trim(),
     NumberCGR: (x.numbercgr || "").trim(),
     cgr_row: x.cgr_row,
-    Text: x.text || "",
+    Text: x.original_text ?? x.text ?? "",
     Name: x.name || "",
     sheet_row: x.sheet_row
   }));
@@ -845,7 +945,7 @@ async function exportSelected(){
 /* Fireberry per-row */
 async function fireberryFill(idx){
   const item = loadedData[idx];
-  if(!item) return;
+  if(!item || item.source === "nimbus") return;
 
   const idnumber = (item.idnumber || "").trim();
   if(!idnumber){
@@ -895,7 +995,8 @@ async function fireberryFillAll(){
     return;
   }
 
-  if(!confirm(`למשוך Domain/DID מ-Fireberry עבור ${loadedData.length} לקוחות?`)) return;
+  const sheetCount = loadedData.filter(item => item.source !== "nimbus").length;
+  if(!sheetCount || !confirm(`למשוך Domain/DID מ-Fireberry עבור ${sheetCount} לקוחות?`)) return;
 
   let okCount = 0;
   let notFoundCount = 0;
@@ -903,6 +1004,7 @@ async function fireberryFillAll(){
 
   for(let i = 0; i < loadedData.length; i++){
     const item = loadedData[i];
+    if(item.source === "nimbus") continue;
     const idnumber = (item.idnumber || "").trim();
 
     if(!idnumber){
@@ -1215,6 +1317,7 @@ async function runMarkDoneStepForCustomers(customers, options = {}){
   }
 
   const payloadCustomers = selected.map(x => ({
+    source: x.source, order_id: x.order_id, feature_key: x.feature_key,
     sheet_row: x.sheet_row,
     name: x.name || "",
     domain: (x.domain || "").trim(),
@@ -1239,6 +1342,10 @@ async function runMarkDoneStepForCustomers(customers, options = {}){
     }
 
     if(options.reloadAfter !== false){
+      const finished = new Set(selected.map(smsRowKey));
+      loadedData = loadedData.filter(item => !finished.has(smsRowKey(item)));
+      showUnallocated(unallocatedSms.filter(item => !finished.has(smsRowKey(item))));
+      renderTable();
       await loadData();
     }
 
@@ -1258,8 +1365,7 @@ async function runMarkDoneStep(){
   return runMarkDoneStepForCustomers(getSelected());
 }
 
-async function runInforuMailStep(){
-  const selected = getSelectedSmsCustomers();
+async function runInforuMailStep(selected = getSelectedSmsCustomers()){
 
   if(selected.length === 0){
     return { ok: false, message: "לא נבחרו לקוחות" };
@@ -1419,14 +1525,18 @@ async function runInforuMailStepForCustomers(customers){
   }
 }
 
-async function runCreateSmsStep(){
-  const selected = getSelectedSmsCustomers();
+async function runCreateSmsStep(selected = getSelectedSmsCustomers()){
 
   if(selected.length === 0){
     return { ok: false, message: "לא נבחרו לקוחות", lines: [] };
   }
 
+  if(selected.some(x => !x.text?.trim())){
+    return {ok:false, message:"יש למלא נוסח SMS לפני ההקמה", lines:[]};
+  }
   const customers = selected.map(x => ({
+    source: x.source, order_id: x.order_id, feature_key: x.feature_key,
+    sheet_row: x.sheet_row, draft_key: x.draft_key, original_text: x.original_text,
     domain: (x.domain || "").trim(),
     did: (x.did || "").trim(),
     numbercgr: (x.numbercgr || "").trim(),
@@ -1450,7 +1560,12 @@ async function runCreateSmsStep(){
 
     const results = Array.isArray(json.results) ? json.results : [];
     const lines = results.map(formatSmsResultLine).filter(Boolean);
-    const allSuccessful = results.length > 0 && results.every(result => result?.success);
+    const allSuccessful = results.length === selected.length && results.every(result => result?.success);
+    const created = selected.filter((item, i) => item.order_id && results[i]?.success);
+    const completed = new Set(created.map(smsRowKey));
+    loadedData = loadedData.filter(item => !completed.has(smsRowKey(item)));
+    if(created.length) showUnallocated([...unallocatedSms, ...created]);
+    renderTable();
 
     return {
       ok: allSuccessful,
@@ -1579,8 +1694,18 @@ async function sendInforuMail(){
   showAppNotice(result.message, "error");
 }
 
+let smsCreationRunning = false;
+
 async function createSMS(){
-  const result = await runCreateSmsStep();
+  if(smsCreationRunning || changingDraft) return;
+  smsCreationRunning = true;
+  let result;
+  try{
+    result = await runCreateSmsStep();
+  }finally{
+    smsCreationRunning = false;
+    setCounts();
+  }
   if(result.ok){
     if(result.lines.length){
       showAppSuccess(result.lines.join("\n"));
@@ -1592,16 +1717,35 @@ async function createSMS(){
 }
 
 async function startCreateFlow(){
-  const selected = getSelectedSmsCustomers();
+  if(smsCreationRunning || changingDraft) return;
+  smsCreationRunning = true;
+  try{
+    await runSelectedSmsFlow();
+  }finally{
+    smsCreationRunning = false;
+    setCounts();
+  }
+}
+
+async function runSelectedSmsFlow(){
+  const selected = getSelectedSmsCustomers().map(item => ({...item}));
 
   if(selected.length === 0){
     showAppNotice("לא נבחרו לקוחות", "error");
     return;
   }
 
+  if(selected.some(x => !x.text?.trim())){
+    showAppNotice("יש למלא נוסח SMS לפני ההקמה", "error");
+    return;
+  }
+  if(selected.some(x => x.order_id && (!x.domain.trim() || !x.did.trim() || !x.numbercgr))){
+    showAppNotice("יש למלא Domain, DID/Name ו־NumberCGRT לכל הזמנת Nimbus", "error");
+    return;
+  }
   const stepResults = [];
 
-  const inforuResult = await runInforuMailStep();
+  const inforuResult = await runInforuMailStep(selected);
   stepResults.push(`1. Inforu Mail\n${inforuResult.message}`);
   if(!inforuResult.ok){
     showStartCreateNotice(
@@ -1613,9 +1757,14 @@ async function startCreateFlow(){
     return;
   }
 
-  const createResult = await runCreateSmsStep();
+  const createResult = await runCreateSmsStep(selected);
   stepResults.push(`2. Create SMS\n${createResult.lines.length ? createResult.lines.join("\n") : createResult.message}`);
   if(!createResult.ok){
+    const successful = selected.filter((item, i) => item.order_id && createResult.results?.[i]?.success);
+    if(successful.length){
+      const partial = await runMarkDoneStepForCustomers(successful);
+      stepResults.push(`3. Status Done\n${partial.message}`);
+    }
     showStartCreateNotice(
       `${buildStartCreateHeader(selected)}\n\n${stepResults.join("\n\n")}`,
       "error",
@@ -1625,7 +1774,7 @@ async function startCreateFlow(){
     return;
   }
 
-  const markDoneResult = await runMarkDoneStep();
+  const markDoneResult = await runMarkDoneStepForCustomers(selected);
   stepResults.push(`3. Status Done\n${markDoneResult.message}`);
 
   showStartCreateNotice(
@@ -1708,6 +1857,22 @@ async function startManualCreateFlow(){
 
 document.addEventListener("DOMContentLoaded", () => {
   window.alert = (message) => showAppNotice(message, inferNoticeType(message));
+  document.getElementById("toggle-drafts").onclick = event => {
+    const panel = document.getElementById("sms-drafts");
+    panel.hidden = !panel.hidden;
+    event.currentTarget.setAttribute("aria-expanded", String(!panel.hidden));
+  };
+  document.getElementById("complete-cgr").onclick = async event => {
+    if(smsCreationRunning || changingDraft) return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try{
+      const result = await runMarkDoneStepForCustomers(unallocatedSms);
+      showAppNotice(result.message, result.ok ? "success" : "error");
+    }finally{
+      button.disabled = false;
+    }
+  };
   loadData();
   setManualPanelOpen(false);
 });

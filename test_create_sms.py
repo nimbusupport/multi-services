@@ -46,7 +46,7 @@ class CreateSmsTests(unittest.TestCase):
         )
 
     @patch("app.requests.post")
-    def test_timeout_without_response_is_reported_as_created(self, post):
+    def test_timeout_without_response_never_confirms_creation(self, post):
         post.side_effect = requests.exceptions.ReadTimeout("read timed out")
 
         response = self.client.post(
@@ -65,9 +65,8 @@ class CreateSmsTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()
-        self.assertTrue(payload["results"][0]["success"])
-        self.assertEqual(payload["results"][0]["response"], "Created")
-        self.assertEqual(payload["results"][0]["message"], "Created")
+        self.assertFalse(payload["results"][0]["success"])
+        self.assertIn("VOIPAPPZ", payload["results"][0]["message"])
         self.assertEqual(post.call_args.args[0], "https://cloud.voipappz.io/api/schemas")
 
     @patch("app.requests.post")

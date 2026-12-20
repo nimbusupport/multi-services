@@ -39,7 +39,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 from dotenv import load_dotenv
 from flask import session, redirect, url_for
-from services import nimbus_bot_sync, nimbus_forms, nimbus_order_inbox, nimbus_recording_sync
+from services import nimbus_bot_sync, nimbus_features, nimbus_forms, nimbus_order_inbox, nimbus_recording_sync
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -6728,10 +6728,11 @@ def get_domain_from_crm(crmordernumber):
         return ""
 
 
-def get_pending_customers(use_cache=True, allow_stale_on_error=True):
+def get_pending_customers(use_cache=True, allow_stale_on_error=True, *, refresh_sheet=False,
+                          unallocated=None, drafts=None):
     """
-    Returns customers where:
-      H == ממתין AND K == לקוח הותקן
+    Prefer sheet rows with H == ממתין, K == לקוח הותקן and nonempty SMS text.
+    Fall back to Nimbus only after a successful sheet read with no eligible rows.
     Also includes:
       - idnumber (hidden)
       - numbercgr from sheet חיפ_סמס (only rows where column C empty)
@@ -6739,7 +6740,7 @@ def get_pending_customers(use_cache=True, allow_stale_on_error=True):
       - cgr_marked (green/yellow indicator from column B)
     """
     try:
-        if use_cache:
+        if use_cache and not refresh_sheet:
             cached_pending = cache_get(SMS_PENDING_CACHE)
             if cached_pending is not None:
                 return cached_pending
@@ -6748,16 +6749,17 @@ def get_pending_customers(use_cache=True, allow_stale_on_error=True):
         ws = client.open_by_key(SPREADSHEET_ID).worksheet(SHEET_NAME)
 
         data = ws.get_all_values()
-        if not data or len(data) < 2:
-            return cache_set(SMS_PENDING_CACHE, [], SMS_PENDING_CACHE_TTL_SECONDS) if use_cache else []
-
         rows = data[1:]
         pending = []
         missing_text_rows = []
+        sheet_orders = set()
 
         for i, row in enumerate(rows, start=2):
             status = row[COL_STATUS - 1].strip() if len(row) >= COL_STATUS else ""
             k_value = row[COL_K - 1].strip() if len(row) >= COL_K else ""
+            order = nimbus_recording_sync.order_key(row[4]) if len(row) > 4 else None
+            if order and is_done_status(status):
+                sheet_orders.add(order)
 
             if status != STATUS_PENDING or k_value != K_REQUIRED_VALUE:
                 continue
@@ -6772,6 +6774,7 @@ def get_pending_customers(use_cache=True, allow_stale_on_error=True):
 
             pending.append({
                 "sheet_row": i,
+                "order_number": row[4].strip() if order else "",
                 "name": name,
                 "idnumber": idnumber,
                 "text": sms_text,
@@ -6790,18 +6793,25 @@ def get_pending_customers(use_cache=True, allow_stale_on_error=True):
             except Exception as exc:
                 print(f"SMS missing-text status update warning: {exc}")
 
+        if unallocated is None:
+            unallocated = []
+        if drafts is None:
+            drafts = nimbus_features.list_drafts(_supabase_request) if supabase_ticketing_enabled() else []
+        pending = nimbus_features.active_customers(pending, drafts)
+        if not pending and supabase_ticketing_enabled():
+            entries = nimbus_features.pending_sms(_supabase_request, sheet_orders, unallocated=unallocated)
+            pending = nimbus_features.active_customers(entries, drafts)
+
         try:
             if pending:
                 free_numbers = get_available_cgr_numbers(use_cache=use_cache, allow_stale_on_error=allow_stale_on_error)
-                for idx, cust in enumerate(pending):
-                    if idx < len(free_numbers):
-                        cust["numbercgr"] = free_numbers[idx]["number"]
-                        cust["cgr_row"] = free_numbers[idx]["row"]
-                        cust["cgr_marked"] = free_numbers[idx]["marked"]
-                    else:
-                        cust["numbercgr"] = ""
-                        cust["cgr_row"] = None
-                        cust["cgr_marked"] = False
+                held = {c["numbercgr"] for c in unallocated}
+                available = iter(n for n in free_numbers if n["number"] not in held)
+                for cust in pending:
+                    allocation = next(available, {})
+                    cust["numbercgr"] = allocation.get("number", "")
+                    cust["cgr_row"] = allocation.get("row")
+                    cust["cgr_marked"] = allocation.get("marked", False)
         except Exception:
             for cust in pending:
                 cust["numbercgr"] = ""
@@ -6812,8 +6822,8 @@ def get_pending_customers(use_cache=True, allow_stale_on_error=True):
     except Exception as exc:
         if use_cache and allow_stale_on_error and is_google_sheets_quota_error(exc):
             stale_pending = SMS_PENDING_CACHE.get("value")
-            if stale_pending is not None:
-                return cache_clone(stale_pending)
+            if stale_pending and all(c.get("sheet_row") for c in stale_pending):
+                return nimbus_features.active_customers(cache_clone(stale_pending), drafts or [])
         raise
 
 
@@ -10539,8 +10549,19 @@ def mark_record_done(file_id):
 
     service = get_drive_service(readonly=False)
 
-    file_meta = service.files().get(fileId=file_id, fields="id,parents").execute()
+    file_meta = service.files().get(fileId=file_id, fields="id,parents,name").execute()
     current_parents = file_meta.get("parents", [])
+    order_number = extract_order_id_from_record(file_meta.get("name", ""))
+    items = []
+    if order_number and supabase_ticketing_enabled():
+        items = nimbus_features.service_items(_supabase_request, order_number, "recording")
+        selected = request.form.get("feature_key")
+        if selected:
+            items = [item for item in items if item["feature_key"] == selected]
+            if not items:
+                return api_error("יש לרענן את רשימת ההקלטות", 409, "stale_feature")
+        if len(items) > 1:
+            return jsonify({"ok": False, "choices": items}), 409
 
     done_query = (
         f"'{DRIVE_FOLDER_ID}' in parents and "
@@ -10562,13 +10583,18 @@ def mark_record_done(file_id):
         ).execute()
         done_folder_id = done_folder["id"]
 
-    remove_parents = ",".join(current_parents) if current_parents else ""
-    service.files().update(
-        fileId=file_id,
-        addParents=done_folder_id,
-        removeParents=remove_parents,
-        fields="id,parents"
-    ).execute()
+    if done_folder_id not in current_parents:
+        if DRIVE_FOLDER_ID not in current_parents:
+            return api_error("Recording not found", 404, "invalid_recording")
+        moved = service.files().update(
+            fileId=file_id, addParents=done_folder_id, removeParents=DRIVE_FOLDER_ID, fields="id,parents"
+        ).execute()
+        if done_folder_id not in moved.get("parents", []):
+            return api_error("Recording move was not confirmed", 502, "move_failed")
+    try:
+        nimbus_features.mark_service(_supabase_request, items)
+    except (RuntimeError, requests.RequestException):
+        return api_error("הקובץ הועבר. יש ללחוץ שוב על Done לשמירת הסטטוס", 502, "feature_save_failed")
 
     return jsonify({"ok": True})
 
@@ -10585,13 +10611,52 @@ def load_data():
         return api_error("Login required", 401, "login_required")
     register_service_activity("sms")
     try:
+        unallocated = []
+        drafts = nimbus_features.list_drafts(_supabase_request) if supabase_ticketing_enabled() else []
+        customers = get_pending_customers(refresh_sheet=True, unallocated=unallocated, drafts=drafts)
         return jsonify({
             "ok": True,
-            "customers": get_pending_customers(),
+            "customers": customers,
+            "drafts": drafts,
+            "unallocated": [{key: item[key] for key in ("order_id", "feature_key", "source")}
+                            for item in unallocated],
             "inforu_sent_numbers": sorted(inforu_sent_numbers()),
         })
     except Exception as exc:
         return api_error(exc, 500, "google_auth_or_sheet_error")
+
+@app.post("/sms/draft")
+def sms_draft():
+    if not session.get("logged_in") or not current_user_can_write():
+        return api_error("אין הרשאה לשנות סטטוס", 403, "access_denied")
+    payload = request.get_json(silent=True) or {}
+    keys = payload.get("draft_keys", [payload.get("draft_key")])
+    draft = payload.get("draft")
+    if (not isinstance(draft, bool) or not isinstance(keys, list) or not keys
+            or (not draft and len(keys) != 1)
+            or any(not isinstance(key, str) or not re.fullmatch(r"(?:order:[0-9]{1,12}|sheet:[a-f0-9]{64})", key)
+                   for key in keys)):
+        return api_error("פרטי טיוטה לא תקינים", 400, "invalid_draft")
+    keys = list(dict.fromkeys(keys))
+    try:
+        if draft:
+            customers = get_pending_customers(allow_stale_on_error=False, refresh_sheet=True)
+            pending = {customer["draft_key"]: customer for customer in customers}
+            if not pending.keys() >= set(keys):
+                return api_error("ההזמנה אינה ממתינה. יש לרענן את הרשימה", 409, "not_pending")
+            records = [{
+                "draft_key": key, "order_number": pending[key].get("order_number"),
+                "customer_name": pending[key].get("name") or "",
+            } for key in keys]
+            _supabase_request("POST", nimbus_features.DRAFTS, json_body=records,
+                              prefer="resolution=ignore-duplicates")
+        else:
+            _supabase_request("DELETE", nimbus_features.DRAFTS, params={"draft_key": f"eq.{keys[0]}"})
+        invalidate_sms_sheet_cache()
+        return jsonify({"ok": True})
+    except (requests.RequestException, RuntimeError, gspread.exceptions.GSpreadException):
+        return api_error("עדכון הטיוטה נכשל", 502, "draft_failed")
+
 
 #Firebarry Sync by ID number
 @app.route("/fireberry-by-id", methods=["POST"])
@@ -10684,11 +10749,19 @@ def mark_done():
         rows = []
         cgr_updates = []
         clean_customers = []
+        receipts = []
 
         for c in customers:
             if not isinstance(c, dict):
                 continue
 
+            if c.get("source") == "nimbus" or c.get("order_id"):
+                try:
+                    receipt = nimbus_features.sms_receipt(_supabase_request, c)
+                except ValueError:
+                    return api_error("טרם התקבל אישור מ־VOIPAPPZ", 409, "not_confirmed")
+                receipts.append(receipt)
+                continue
             r = c.get("sheet_row")
             cgr_row = c.get("cgr_row")
 
@@ -10715,13 +10788,31 @@ def mark_done():
                     "values": [[domain, datetime.now().strftime("%Y-%m-%d"), True]],
                 })
 
-        if not rows:
+        if not rows and not receipts:
             return api_error("No valid rows to update.", 400, "missing_rows")
 
         client = get_gspread_client()
         spreadsheet = client.open_by_key(SPREADSHEET_ID)
 
-        ws = spreadsheet.worksheet(SHEET_NAME)
+        unsaved = [r for r in receipts if not r["cgr_saved"]]
+        if unsaved:
+            cgr_ws = spreadsheet.worksheet(CGR_SHEET_NAME)
+            # Recheck the actual number, not the browser's row index.
+            allocations = cgr_ws.get(f"A{CGR_START_ROW}:E")
+            by_number = {normalize_phone_with_zero(row[0]): (idx, row)
+                         for idx, row in enumerate(allocations, CGR_START_ROW) if row}
+            for receipt in unsaved:
+                allocation = by_number.get(receipt["numbercgr"])
+                if not allocation:
+                    return api_error("NumberCGRT לא נמצא", 409, "missing_number")
+                idx, current = allocation
+                if len(current) > 2 and current[2].strip() not in ("", receipt["domain"]):
+                    return api_error("NumberCGRT כבר בשימוש", 409, "number_in_use")
+                cgr_updates.append({
+                    "range": f"C{idx}:E{idx}",
+                    "values": [[receipt["domain"], datetime.now(nimbus_recording_sync.ISRAEL).strftime("%Y-%m-%d"), True]],
+                })
+                clean_customers.append({"name": receipt["domain"], "domain": receipt["domain"], "did": receipt["did"]})
         updates = []
         for r in rows:
             updates.append({
@@ -10729,11 +10820,14 @@ def mark_done():
                 "values": [[STATUS_DONE]],
             })
 
-        ws.batch_update(updates)
+        if updates:
+            spreadsheet.worksheet(SHEET_NAME).batch_update(updates)
 
         if cgr_updates:
             cgr_ws = spreadsheet.worksheet(CGR_SHEET_NAME)
             cgr_ws.batch_update(cgr_updates)
+            for receipt in unsaved:
+                nimbus_features.finish_sms(_supabase_request, receipt)
 
         try:
             append_log(clean_customers)
@@ -10743,7 +10837,7 @@ def mark_done():
         invalidate_sms_sheet_cache()
         return jsonify({
             "ok": True,
-            "updated": len(rows),
+            "updated": len(clean_customers) + sum(r["cgr_saved"] for r in receipts),
         })
     except Exception as exc:
         return api_error(exc, 500, "mark_done_failed")
@@ -11075,6 +11169,27 @@ def summarize_sms_response_message(response, fallback="API Error"):
     return fallback
 
 
+def voipappz_confirmed(status_code, body):
+    if status_code not in (200, 201):
+        return False
+    if isinstance(body, str):
+        return body.strip().lower() in {"created", "success", "ok"}
+    if not isinstance(body, dict) or body.get("error") or body.get("errors"):
+        return False
+    status = str(body.get("status", "")).strip().lower()
+    if (any(str(body.get(key)).lower() in {"false", "0"} for key in ("success", "ok"))
+            or status in {"failed", "failure", "error", "false", "rejected"}
+            or (status.isdigit() and int(status) >= 400)):
+        return False
+    environment = body.get("environment")
+    if isinstance(environment, list):
+        environment = environment[0] if environment else None
+    return bool((isinstance(environment, dict) and environment.get("name") and not environment.get("errors"))
+                or body.get("success") is True or body.get("ok") is True
+                or status in {"created", "success", "ok", "200", "201"}
+                or str(body.get("message", "")).strip().lower() in {"created", "success", "ok"})
+
+
 @app.route("/create-sms", methods=["POST"])
 def create_sms():
 
@@ -11083,6 +11198,15 @@ def create_sms():
 
     if not customers:
         return jsonify({"ok": False, "message": "No customers selected"}), 400
+
+    hidden = set()
+    if any(c.get("draft_key") or c.get("order_id") for c in customers):
+        if not session.get("logged_in"):
+            return api_error("Login required", 401, "login_required")
+        try:
+            hidden = {row["draft_key"] for row in nimbus_features.list_drafts(_supabase_request)}
+        except (RuntimeError, requests.RequestException):
+            return api_error("בדיקת סטטוס הטיוטה נכשלה", 502, "draft_check_failed")
 
     results = []
 
@@ -11098,6 +11222,14 @@ def create_sms():
         number = (c.get("numbercgr") or "").strip()
         template = (c.get("text") or "").strip()
 
+        if c.get("draft_key") in hidden:
+            results.append({"domain": domain, "success": False, "message": "ההזמנה בטיוטה. יש להחזיר אותה לממתינים"})
+            continue
+
+        if not template and (c.get("order_id") or c.get("sheet_row")):
+            results.append({"domain": domain, "success": False, "message": "יש למלא נוסח SMS"})
+            continue
+
         if not domain:
             results.append({
                 "domain": "UNKNOWN",
@@ -11107,6 +11239,24 @@ def create_sms():
             })
             continue
 
+        entry = None
+        if c.get("source") == "nimbus" or c.get("order_id"):
+            if not session.get("logged_in"):
+                return api_error("Login required", 401, "login_required")
+            try:
+                entry = nimbus_features.verify_sms(_supabase_request, c)
+                if nimbus_features.draft_key(entry) in hidden:
+                    raise ValueError("Draft order")
+                if entry["confirmed"]:
+                    results.append({"domain": entry["domain"], "success": True, "message": SMS_CREATED_MESSAGE})
+                    continue
+                if not did or not number or not template:
+                    raise ValueError("Missing Nimbus SMS fields")
+            except (ValueError, RuntimeError, requests.RequestException):
+                results.append({"domain": domain, "success": False,
+                                "message": "לא ניתן לאמת את פרטי ההזמנה. יש לרענן את הרשימה."})
+                continue
+
         api_payload = {
             "type": "sms",
             "environment_name": domain,
@@ -11115,9 +11265,6 @@ def create_sms():
             "vml[0][template]": template,
             "subscription[0][plan_uuid]": "ca9c7d19-8041-4d3f-b8ce-d1b6884c6237",
         }
-
-        print("Sending To Voipappz API:", api_payload)
-        print("Token configured:", bool(SMS_TOKEN))
 
         try:
 
@@ -11130,11 +11277,18 @@ def create_sms():
 
             try:
                 resp = r.json()
-            except:
+            except ValueError:
                 resp = r.text
 
-            if r.status_code in (200, 201):
-
+            if voipappz_confirmed(r.status_code, resp):
+                if entry:
+                    try:
+                        nimbus_features.confirm_sms(_supabase_request, entry, domain, did, number)
+                        invalidate_sms_sheet_cache()
+                    except (RuntimeError, requests.RequestException):
+                        results.append({"domain": domain, "success": False,
+                                        "message": "ההקמה אושרה אך שמירת האישור נכשלה. יש לבדוק לפני יצירה חוזרת."})
+                        continue
                 results.append({
                     "domain": domain,
                     "success": True,
@@ -11151,15 +11305,11 @@ def create_sms():
                     "message": summarize_sms_response_message(resp)
                 })
 
-        except requests.exceptions.RequestException as e:
-
-            print("Voipappz request completed without response:", e)
-
+        except requests.exceptions.RequestException:
             results.append({
                 "domain": domain,
-                "success": True,
-                "response": SMS_CREATED_MESSAGE,
-                "message": SMS_CREATED_MESSAGE
+                "success": False,
+                "message": "לא התקבל אישור מ־VOIPAPPZ. יש לבדוק את ההקמה לפני ניסיון חוזר."
             })
 
     return jsonify({
@@ -11382,8 +11532,17 @@ def human_service_data():
     })
 
 
+def complete_sheet_feature(ws, row, column, value, service):
+    number = ws.cell(row, 5).value if supabase_ticketing_enabled() else None
+    items = nimbus_features.service_items(_supabase_request, number, service) if number else []
+    ws.update_cell(row, column, value)
+    nimbus_features.mark_service(_supabase_request, items)
+
+
 @app.route("/bot-done", methods=["POST"])
 def bot_done():
+    if not session.get("logged_in"):
+        return api_error("Login required", 401, "login_required")
 
     payload = request.get_json(silent=True) or {}
 
@@ -11395,13 +11554,15 @@ def bot_done():
     client = get_gspread_client()
     ws = client.open_by_key(SPREADSHEET_ID).worksheet(BOT_SHEET_NAME)
 
-    ws.update_cell(row, 16, True)  # column P checkbox
+    complete_sheet_feature(ws, row, 16, True, "bot")
 
     return jsonify({"ok": True})
 
 
 @app.route("/f2m-done", methods=["POST"])
 def f2m_done():
+    if not session.get("logged_in"):
+        return api_error("Login required", 401, "login_required")
 
     payload = request.get_json(silent=True) or {}
 
@@ -11413,13 +11574,15 @@ def f2m_done():
     client = get_gspread_client()
     ws = client.open_by_key(SPREADSHEET_ID).worksheet(F2M_SHEET_NAME)
 
-    ws.update_cell(row, COL_STATUS, STATUS_DONE)
+    complete_sheet_feature(ws, row, COL_STATUS, STATUS_DONE, "f2m")
 
     return jsonify({"ok": True})
 
 
 @app.route("/recording-storage-done", methods=["POST"])
 def recording_storage_done():
+    if not session.get("logged_in"):
+        return api_error("Login required", 401, "login_required")
 
     payload = request.get_json(silent=True) or {}
     row = payload.get("row")
@@ -11429,13 +11592,15 @@ def recording_storage_done():
 
     client = get_gspread_client()
     ws = client.open_by_key(SPREADSHEET_ID).worksheet(RECORDING_STORAGE_SHEET_NAME)
-    ws.update_cell(row, COL_STATUS, STATUS_DONE)
+    complete_sheet_feature(ws, row, COL_STATUS, STATUS_DONE, "storage")
 
     return jsonify({"ok": True})
 
 
 @app.route("/human-service-done", methods=["POST"])
 def human_service_done():
+    if not session.get("logged_in"):
+        return api_error("Login required", 401, "login_required")
 
     payload = request.get_json(silent=True) or {}
     row = payload.get("row")
@@ -11445,7 +11610,7 @@ def human_service_done():
 
     client = get_gspread_client()
     ws = client.open_by_key(SPREADSHEET_ID).worksheet(HUMAN_SERVICE_SHEET_NAME)
-    ws.update_cell(row, HUMAN_SERVICE_DONE_COL, True)
+    complete_sheet_feature(ws, row, HUMAN_SERVICE_DONE_COL, True, "human")
 
     return jsonify({"ok": True})
 

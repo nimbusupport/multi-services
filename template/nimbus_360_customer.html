@@ -94,6 +94,7 @@
           {% if show_features %}<th scope="col">נוסח</th>{% endif %}
           <th scope="col">מק״ט</th>
           <th scope="col">כמות</th>
+          {% if show_features %}<th scope="col">סטטוס</th>{% endif %}
           {% if show_features %}<th scope="col"><span class="visually-hidden">העתקה</span></th>{% endif %}
         </tr></thead>
         <tbody>
@@ -136,6 +137,9 @@
                 {% if item.quantity is not none %}<bdi data-copy-part>{{ item.quantity }}</bdi>{% else %}—{% endif %}
               </td>
               {% if show_features %}
+              <td data-label="סטטוס">
+                <span class="status{% if item.completed %} is-active{% endif %}">{{ 'בוצע' if item.completed else 'ממתין' }}</span>
+              </td>
               <td class="card-item-action-cell">
                 <div class="card-item-actions">
                   {% if export_order and item.recording_export_sku %}

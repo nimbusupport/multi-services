@@ -343,6 +343,7 @@ tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
   .card-items caption { display: block; }
   .card-items tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; padding-inline: 0; }
   #card-order-body .card-items tbody tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #card-features-body .card-items tbody tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .card-items td:first-child { grid-column: 1 / -1; font-weight: 700; }
   .card-items td:first-child::before { display: none; }
   .card-item-action-cell { align-self: center; width: auto; }

@@ -45,4 +45,28 @@ $$;
 revoke execute on function public.nimbus_360_store_order_snapshots(jsonb) from public, anon, authenticated;
 grant execute on function public.nimbus_360_store_order_snapshots(jsonb) to service_role;
 
+create table if not exists public.nimbus_360_feature_status (
+    order_id uuid not null references public.nimbus_360_order_snapshots(order_id) on delete cascade,
+    feature_key text not null,
+    confirmed_at timestamptz not null default now(),
+    numbercgr text,
+    domain text,
+    did text,
+    cgr_saved boolean not null default true,
+    primary key (order_id, feature_key)
+);
+alter table public.nimbus_360_feature_status enable row level security;
+revoke all on public.nimbus_360_feature_status from public, anon, authenticated;
+grant select, insert, update on public.nimbus_360_feature_status to service_role;
+
+create table if not exists public.nimbus_360_sms_drafts (
+    draft_key text primary key,
+    order_number text,
+    customer_name text not null,
+    created_at timestamptz not null default now()
+);
+alter table public.nimbus_360_sms_drafts enable row level security;
+revoke all on public.nimbus_360_sms_drafts from public, anon, authenticated;
+grant select, insert, delete on public.nimbus_360_sms_drafts to service_role;
+
 commit;
