@@ -176,17 +176,20 @@ def normalize_order(record, *, prefer_order_status=False):
     status = order.get("status") if prefer_order_status else installation.get("status")
     if order.get("signature_status") == "completed":
         status = "signature_completed"
+    lifecycle_order = (payload.get("lifecycle") or {}).get("order") or {}
+    fallback_status = status or installation.get("status") or order.get("status") or assignment.get("status")
 
     return {
         "order_number": order_number,
         "business_name": customer.get("business_name"),
+        "business_id": customer.get("business_id"),
         "address": installation.get("formatted_address") or installation.get("address") or branch.get("address") or customer.get("business_address"),
         "domain_number": telephony.get("domain_number"),
         "created_at": order.get("created_at"),
         "scheduled_date": installation.get("scheduled_date") or assignment.get("scheduled_date"),
         "signature_completed_at": order.get("signature_completed_at"),
         "assigned_at": technician_assignment.get("assigned_at"),
-        "status": status or installation.get("status") or order.get("status") or assignment.get("status"),
+        "status": lifecycle_order.get("status", fallback_status),
         "technician_name": technician_assignment.get("technician_name"),
         "phone": customer.get("contact_phone") or installation.get("contact_phone") or branch.get("contact_phone") or customer.get("business_phone") or branch.get("phone"),
     }
@@ -252,6 +255,24 @@ def get_customer_card(order_number):
     return None
 
 
+def whatsapp_number(value):
+    number = re.sub(r"[\s().-]", "", str(value or ""))
+    if number.startswith("00"):
+        number = "+" + number[2:]
+    if number.startswith(("+972", "972")):
+        number = number.removeprefix("+").removeprefix("972")
+    elif number.startswith("+"):
+        return number[1:] if re.fullmatch(r"\+[1-9][0-9]{7,14}", number) else None
+    local = number.removeprefix("0")
+    if re.fullmatch(r"(?:[57][0-9]{8}|[23489][0-9]{7})", local):
+        return "972" + local
+    return None
+
+
+def staff_contact(contact):
+    return {key: (contact or {}).get(key) for key in ("name", "email", "phone")}
+
+
 def customer_card_from_record(record, card=None):
     if card is None:
         card = normalize_order(record, prefer_order_status=True)
@@ -271,6 +292,8 @@ def customer_card_from_record(record, card=None):
         **card,
         "project_number": order.get("project_number"),
         "business_email": customer.get("business_email"),
+        "sales_agent": staff_contact(payload.get("sales_agent")),
+        "project_manager": staff_contact(payload.get("project_manager")),
         "branch_name": branch.get("branch_name"),
         "branch_phone": branch.get("phone"),
         "contact_name": branch.get("contact_name"),

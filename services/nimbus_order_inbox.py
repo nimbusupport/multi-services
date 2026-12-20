@@ -9,7 +9,7 @@ MAX_BATCH_SIZE = 50
 INITIAL_PAGE_SIZE = 50
 CONTINUATION_PAGE_SIZE = 100
 SUMMARY_FIELDS = (
-    "order_number", "business_name", "address", "domain_number", "created_at",
+    "order_number", "business_name", "business_id", "address", "domain_number", "created_at",
     "scheduled_date", "signature_completed_at", "status", "technician_name", "phone",
 )
 SUMMARY_SELECT = ",".join(("id", "order_id", "customer_domain", *(f"{key}:card->{key}" for key in SUMMARY_FIELDS)))
@@ -98,6 +98,28 @@ def find(request, query, *, single=False):
     if single:
         return with_customer_domain(rows[0]["card"], rows[0]) if rows else None
     return [summary(row, row["card"]) for row in rows]
+
+
+def recording_domains(request, suffixes):
+    if not suffixes:
+        return {}
+    rows = request("GET", TABLE, params={
+        "select": "order_suffix,customer_domain,domain_number:card->>domain_number",
+        "order_suffix": f"in.({','.join(suffixes)})",
+    }).json()
+    domains = {}
+    for row in rows:
+        suffix = row["order_suffix"]
+        # A recording filename has no year. Don't guess between different orders.
+        if suffix in domains:
+            domains[suffix] = ""
+            continue
+        value = row.get("customer_domain")
+        if value is None:
+            value = row.get("domain_number")
+        domain = str(value or "").strip()
+        domains[suffix] = "" if domain.lower() in {"accepted", "missing"} else domain
+    return domains
 
 
 def update_customer_domain(request, order_number, domain, *, order_id=None):

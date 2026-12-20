@@ -16,7 +16,10 @@ Use the same snapshot structure as the Forms changes feed. Send each order after
   "revision": 1,
   "payload": {
     "order": {"order_number": "ORD-2026-00001", "status": "new"},
-    "customer": {"business_name": "Example"},
+    "customer": {"business_name": "Example", "business_id": "001234567"},
+    "lifecycle": {"order": {"status": "scheduled"}},
+    "sales_agent": {"name": "Agent", "email": "agent@example.com", "phone": "0500000000"},
+    "project_manager": {"name": "Manager", "email": "manager@example.com", "phone": "0500000001"},
     "branch": {},
     "telephony": {},
     "installations": [],
@@ -28,6 +31,8 @@ Use the same snapshot structure as the Forms changes feed. Send each order after
 ```
 
 The response contains `received` (unique order IDs in the batch) and `applied` (new orders or newer revisions). Retrying a recorded revision succeeds with `applied: 0`. Retry `503` responses after a delay. The database stores the fields used by the customer card, searches, and studio export.
+
+The snapshot's `card` JSONB contains `business_id`, `status`, `sales_agent`, and `project_manager`. Send IDs and phone numbers as strings to preserve leading zeros. The list and card use `lifecycle.order.status` whenever present, including an empty string. Only the detail card receives staff contact information.
 
 ## Production setup
 

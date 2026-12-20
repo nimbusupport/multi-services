@@ -37,6 +37,8 @@
   const fullDate = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", dateStyle: "short", timeStyle: "short" });
   const statusLabels = new Map([
     ["pending_installation", "ממתין להתקנה"],
+    ["ready_for_scheduling", "מוכן לתיאום"],
+    ["customer_signed", "הלקוח חתם"],
     ["signature_completed", "בוצע"],
     ["price_offer", "הצעת מחיר"],
     ["prep_for_scheduling", "הכנה לתיאום"], ["new", "חדש"], ["draft", "טיוטה"],
@@ -253,6 +255,7 @@
     const fields = {
       order_number: (customer) => searchText(customer.order_number).includes(text),
       business_name: (customer) => searchText(customer.business_name).includes(text),
+      business_id: (customer) => searchText(customer.business_id).includes(text),
       phone: (customer) => Boolean(phone && searchPhone(customer.phone).includes(phone)),
       address: (customer) => Boolean(address && searchAddress(customer.address).includes(address)),
       domain_number: (customer) => searchText(customer.domain_number).includes(text),
@@ -390,6 +393,7 @@
     });
 
     const fields = [
+      ["ח.פ", textNode("bdi", customer.business_id)],
       ["כתובת", textNode("bdi", customer.address)],
       ["דומיין", renderDomain(customer)],
       ["נוצר בתאריך", textNode("bdi", formattedDate(customer.created_at), "table-date")],

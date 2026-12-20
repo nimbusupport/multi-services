@@ -8164,7 +8164,10 @@ def nimbus_360_customer(order_number):
     domain_edit_url = ""
     if card is not None and nimbus_order_inbox.enabled() and current_user_can_write():
         domain_edit_url = url_for("nimbus_360_customer_domain", order_number=order_number)
-    return render_template("nimbus_360_customer.html", card=card, error=error, domain_edit_url=domain_edit_url), status, headers
+    return render_template(
+        "nimbus_360_customer.html", card=card, error=error, domain_edit_url=domain_edit_url,
+        whatsapp_number=nimbus_forms.whatsapp_number,
+    ), status, headers
 
 
 @app.patch("/nimbus-360-central/customer/<order_number>/domain")
@@ -10449,7 +10452,15 @@ def recordings_data():
     for f in files:
         order_id = extract_order_id_from_record(f.get("name", ""))
         if order_id and order_id not in domain_by_order:
-            domain_by_order[order_id] = get_domain_from_crm(order_id)
+            domain = normalize_domain_value(get_domain_from_crm(order_id))
+            domain_by_order[order_id] = "" if domain.lower() == "missing" else domain
+
+    missing = [order_id for order_id, domain in domain_by_order.items() if not domain]
+    if missing:
+        try:
+            domain_by_order.update(nimbus_order_inbox.recording_domains(_supabase_request, missing))
+        except (requests.RequestException, RuntimeError, ValueError) as exc:
+            app.logger.warning("Nimbus recording domain lookup failed (%s)", type(exc).__name__)
 
     for f in files:
         name = f.get("name", "")

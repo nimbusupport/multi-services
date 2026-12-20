@@ -55,11 +55,10 @@ async function loadData() {
     const empty = document.getElementById("empty-message");
     const count = document.getElementById("waiting-count");
 
-    let html = "";
+    tableBody.replaceChildren();
     count.innerText = data.length || 0;
 
     if (!data.length) {
-        tableBody.innerHTML = "";
         empty.style.display = "block";
         return;
     }
@@ -67,28 +66,28 @@ async function loadData() {
     empty.style.display = "none";
 
     data.forEach((r) => {
-        html += `
-        <tr>
-            <td>${r.name}</td>
-            <td>${r.order_id}</td>
-            <td style="color:${r.domain ? "black" : "red"}">
-                ${r.domain || "MISSING"}
-            </td>
-            <td class="actions-cell">
-                <a href="/download-record/${r.file_id}/${r.domain || "nodomain"}">
-                    Download
-                </a>
-            </td>
-            <td class="status-cell">
-                <button class="done-btn" onclick="askBeforeDone('${r.file_id}', this)">
-                    Done
-                </button>
-            </td>
-        </tr>
-        `;
-    });
+        const row = tableBody.insertRow();
+        row.insertCell().textContent = r.name;
+        row.insertCell().textContent = r.order_id;
+        const domain = row.insertCell();
+        domain.style.color = r.domain ? "black" : "red";
+        domain.textContent = r.domain || "MISSING";
 
-    tableBody.innerHTML = html;
+        const actions = row.insertCell();
+        actions.className = "actions-cell";
+        const download = document.createElement("a");
+        download.href = `/download-record/${encodeURIComponent(r.file_id)}/${encodeURIComponent(r.domain || "nodomain")}`;
+        download.textContent = "Download";
+        actions.append(download);
+
+        const status = row.insertCell();
+        status.className = "status-cell";
+        const done = document.createElement("button");
+        done.className = "done-btn";
+        done.textContent = "Done";
+        done.addEventListener("click", () => askBeforeDone(r.file_id, done));
+        status.append(done);
+    });
 }
 
 function askBeforeDone(fileId, buttonEl) {

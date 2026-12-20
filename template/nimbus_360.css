@@ -243,6 +243,12 @@ tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
 }
 .card-field dt, .card-empty { color: var(--muted); }
 .card-field dd { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; margin: 0; padding-block: 0.3rem; overflow-wrap: anywhere; }
+.card-phone { display: inline-flex; align-items: center; min-width: 0; }
+.card-whatsapp { display: grid; place-items: center; width: 2rem; height: 2rem; flex: none; }
+@media (hover: hover) {
+  .card-whatsapp { visibility: hidden; }
+  .card-phone:hover .card-whatsapp, .card-phone:focus-within .card-whatsapp { visibility: visible; }
+}
 .card-address-link { display: inline-flex; align-items: center; gap: 0.45rem; min-width: 0; }
 .card-address-link img { flex: 0 0 auto; box-sizing: content-box; padding: 0.25rem; border-radius: 7px; background: #39c8ee; }
 .card-actions { display: flex; flex-wrap: wrap; gap: 0.65rem; margin-block-end: 1rem; }
