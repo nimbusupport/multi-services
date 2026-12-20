@@ -1,5 +1,7 @@
 """Export Nimbus bot orders to the existing customer sheet."""
 
+import re
+
 from services import nimbus_forms
 from services.nimbus_recording_sync import (
     export_order_date, export_project_number, inbox_cards, order_key,
@@ -9,10 +11,21 @@ from services.nimbus_recording_sync import (
 BOT_SKUS = {"HOT-000515", "HOT-000055"}
 
 
+def mobile_number(value):
+    digits = nimbus_forms.whatsapp_number(value)
+    if digits and re.fullmatch(r"9725[0-9]{8}", digits):
+        return "0" + digits[3:]
+    return ""
+
+
 def bot_orders(cards):
     orders = {}
     for card in sorted(cards, key=lambda c: nimbus_forms.date_sort_key(c.get("created_at"))):
         if not any(nimbus_forms.sku_key(item) in BOT_SKUS for item in card.get("items") or []):
+            continue
+        project = export_project_number(card)
+        mobile = mobile_number(card.get("phone")) or mobile_number(card.get("branch_phone"))
+        if not mobile or not re.fullmatch(r"[0-9]+", project) or not project.strip("0"):
             continue
         number = card["order_number"].rsplit("-", 1)[-1]
         key = order_key(number)
@@ -21,8 +34,8 @@ def bot_orders(cards):
         orders[key] = [
             card.get("business_name"),
             card.get("business_id"),
-            card.get("phone") or card.get("branch_phone"),
-            export_project_number(card),
+            mobile,
+            project,
             number,
             (card.get("project_manager") or {}).get("name"),
             export_order_date(card),
@@ -32,11 +45,16 @@ def bot_orders(cards):
 
 
 def update_cells(sheet_id, start, column, rows):
+    style = {"textFormat": {"fontFamily": "Arial", "fontSize": 10, "bold": False},
+             "wrapStrategy": "WRAP"}
     return {"updateCells": {
         "start": {"sheetId": sheet_id, "rowIndex": start, "columnIndex": column},
-        "fields": "userEnteredValue",
+        "fields": ("userEnteredValue,userEnteredFormat.textFormat.fontFamily,"
+                   "userEnteredFormat.textFormat.fontSize,userEnteredFormat.textFormat.bold,"
+                   "userEnteredFormat.wrapStrategy"),
         "rows": [{"values": [
-            {"userEnteredValue": {"stringValue": str(value).strip()}} if value is not None else {}
+            {"userEnteredFormat": style,
+             "userEnteredValue": {"stringValue": str(value).strip()} if value is not None else {}}
             for value in row
         ]} for row in rows],
     }}

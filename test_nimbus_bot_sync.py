@@ -19,6 +19,16 @@ class BotSyncTests(unittest.TestCase):
                          "מנהל", "02/06/2026", "agent@example.com"]
             })
 
+    def test_requires_project_and_mobile(self):
+        card = {"items": [{"sku": "HOT-000055"}], "order_number": "ORD-2026-09905",
+                "project_number": "12345", "phone": "0501234567"}
+        for project in (None, "", 0, "000", " - "):
+            self.assertEqual(bot.bot_orders([{**card, "project_number": project}]), {})
+        for phone in (None, "0", "03-1234567", "073-1234567", "05012345", "05012345678"):
+            self.assertEqual(bot.bot_orders([{**card, "phone": phone}]), {})
+        for phone in ("050-1234567", "+972 50 1234567", 501234567):
+            self.assertEqual(bot.bot_orders([{**card, "phone": phone}])["9905"][2], "0501234567")
+
     def test_preserves_workflow_columns_and_skips_existing(self):
         sheet = Mock(id=12, row_count=100)
         book = Mock()
@@ -32,6 +42,10 @@ class BotSyncTests(unittest.TestCase):
         self.assertEqual([(r["start"]["rowIndex"], r["start"]["columnIndex"],
                            len(r["rows"][0]["values"])) for r in updates], [(2, 0, 7), (2, 9, 1)])
         self.assertEqual(updates[1]["rows"][0]["values"][0]["userEnteredValue"]["stringValue"], "J")
+        for update in updates:
+            for cell in update["rows"][0]["values"]:
+                self.assertEqual(cell["userEnteredFormat"]["textFormat"]["fontSize"], 10)
+                self.assertFalse(cell["userEnteredFormat"]["textFormat"]["bold"])
         sheet.get.return_value = [header, existing, [""] * 4 + ["ORD-2026-09906"]]
         self.assertEqual(bot.append_missing(book, sheet, orders), 0)
         book.batch_update.assert_called_once()
