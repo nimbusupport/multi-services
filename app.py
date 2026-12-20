@@ -8264,18 +8264,20 @@ def nimbus_nightly_sync_guard():
         return jsonify({"ok": True, "skipped": True})
 
 
-@app.get("/api/cron/nimbus-bot-sync")
-def nimbus_bot_sync_cron():
+@app.get("/api/cron/nimbus-bot-sync", defaults={"human": False})
+@app.get("/api/cron/nimbus-human-sync", defaults={"human": True})
+def nimbus_answering_sync_cron(human):
     response = nimbus_nightly_sync_guard()
     if response is not None:
         return response
+    sheet_name = HUMAN_SERVICE_SHEET_NAME if human else BOT_SHEET_NAME
     try:
         spreadsheet = get_gspread_client().open_by_key(SPREADSHEET_ID)
-        worksheet = spreadsheet.worksheet(BOT_SHEET_NAME)
-        result = nimbus_bot_sync.sync_inbox(spreadsheet, worksheet, _supabase_request)
+        worksheet = spreadsheet.worksheet(sheet_name)
+        result = nimbus_bot_sync.sync_inbox(spreadsheet, worksheet, _supabase_request, human=human)
     except (gspread.exceptions.GSpreadException, requests.RequestException, RuntimeError) as exc:
-        app.logger.warning("Nightly Nimbus bot sync failed: %s", type(exc).__name__)
-        return jsonify({"ok": False, "message": "Bot sync failed"}), 502
+        app.logger.warning("Nightly Nimbus sync failed for %s: %s", sheet_name, type(exc).__name__)
+        return jsonify({"ok": False, "message": "Answering service sync failed"}), 502
     return jsonify({"ok": True, **result})
 
 

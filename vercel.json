@@ -24,6 +24,14 @@
     {
       "path": "/api/cron/nimbus-bot-sync",
       "schedule": "10 20 * * *"
+    },
+    {
+      "path": "/api/cron/nimbus-human-sync",
+      "schedule": "20 19 * * *"
+    },
+    {
+      "path": "/api/cron/nimbus-human-sync",
+      "schedule": "20 20 * * *"
     }
   ],
   "functions": {
