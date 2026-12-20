@@ -151,7 +151,7 @@ th[aria-sort="descending"]::after { content: "↓"; margin-inline-start: 0.35rem
 td { vertical-align: middle; overflow-wrap: anywhere; }
 tbody tr { cursor: pointer; }
 tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
-.table-date { white-space: nowrap; }
+.business-id, .table-date { white-space: nowrap; }
 .business { min-width: 10rem; }
 .business a {
   display: block;
@@ -317,8 +317,12 @@ tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
 .card-error p { margin-block: 0.75rem; }
 .visually-hidden { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
 
-@media (760px < width <= 920px) {
+@media (760px < width <= 1024px) {
   #customer-table :is(th, td) { padding-inline: 0.25rem; }
+}
+
+@media (max-width: 1024px) {
+  #customer-table .status { white-space: normal; overflow-wrap: normal; }
 }
 
 @media (max-width: 760px) {
@@ -335,7 +339,6 @@ tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
   td[data-label]::before { content: attr(data-label); display: block; margin-block-end: 0.1rem; color: var(--muted); font-size: 0.78rem; }
   .business { grid-column: 1 / -1; min-width: 0; }
   .table-date { white-space: normal; }
-  #customer-table .status { white-space: normal; overflow-wrap: normal; }
   .card-columns { grid-template-columns: minmax(0, 1fr); }
   .card-items caption { display: block; }
   .card-items tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; padding-inline: 0; }

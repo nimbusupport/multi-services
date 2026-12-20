@@ -393,7 +393,7 @@
     });
 
     const fields = [
-      ["ח.פ", textNode("bdi", customer.business_id)],
+      ["ח.פ", textNode("bdi", customer.business_id, "business-id")],
       ["כתובת", textNode("bdi", customer.address)],
       ["דומיין", renderDomain(customer)],
       ["נוצר בתאריך", textNode("bdi", formattedDate(customer.created_at), "table-date")],
