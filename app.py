@@ -39,7 +39,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 from dotenv import load_dotenv
 from flask import session, redirect, url_for
-from services import nimbus_forms, nimbus_order_inbox, nimbus_recording_sync
+from services import nimbus_bot_sync, nimbus_forms, nimbus_order_inbox, nimbus_recording_sync
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -8255,14 +8255,35 @@ def nimbus_360_recording_export(order_number, sku):
     }), 201
 
 
-@app.get("/api/cron/nimbus-recording-sync")
-def nimbus_recording_sync_cron():
+def nimbus_nightly_sync_guard():
     secret = (os.getenv("CRON_SECRET") or "").strip()
     authorization = request.headers.get("Authorization", "")
     if not secret or not secrets.compare_digest(authorization.encode("utf-8"), f"Bearer {secret}".encode("utf-8")):
         return jsonify({"ok": False, "message": "Unauthorized"}), 401
     if datetime.now(nimbus_recording_sync.ISRAEL).hour != 22:
         return jsonify({"ok": True, "skipped": True})
+
+
+@app.get("/api/cron/nimbus-bot-sync")
+def nimbus_bot_sync_cron():
+    response = nimbus_nightly_sync_guard()
+    if response is not None:
+        return response
+    try:
+        spreadsheet = get_gspread_client().open_by_key(SPREADSHEET_ID)
+        worksheet = spreadsheet.worksheet(BOT_SHEET_NAME)
+        result = nimbus_bot_sync.sync_inbox(spreadsheet, worksheet, _supabase_request)
+    except (gspread.exceptions.GSpreadException, requests.RequestException, RuntimeError) as exc:
+        app.logger.warning("Nightly Nimbus bot sync failed: %s", type(exc).__name__)
+        return jsonify({"ok": False, "message": "Bot sync failed"}), 502
+    return jsonify({"ok": True, **result})
+
+
+@app.get("/api/cron/nimbus-recording-sync")
+def nimbus_recording_sync_cron():
+    response = nimbus_nightly_sync_guard()
+    if response is not None:
+        return response
     try:
         spreadsheet = get_gspread_client().open_by_key(SPREADSHEET_ID)
         worksheet = spreadsheet.worksheet(RECORDING_OPENING_SHEET_NAME)

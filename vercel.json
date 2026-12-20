@@ -16,6 +16,14 @@
     {
       "path": "/api/cron/nimbus-recording-sync",
       "schedule": "0 20 * * *"
+    },
+    {
+      "path": "/api/cron/nimbus-bot-sync",
+      "schedule": "10 19 * * *"
+    },
+    {
+      "path": "/api/cron/nimbus-bot-sync",
+      "schedule": "10 20 * * *"
     }
   ],
   "functions": {

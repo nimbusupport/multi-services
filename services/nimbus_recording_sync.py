@@ -21,7 +21,7 @@ def export_project_number(card):
     return "" if number is None else str(number).strip()
 
 
-def build_row(card, sku):
+def export_order_date(card):
     order_date = ""
     if card.get("created_at"):
         try:
@@ -29,6 +29,10 @@ def build_row(card, sku):
             order_date = (date.astimezone(ISRAEL) if date.tzinfo else date).strftime("%d/%m/%Y")
         except (AttributeError, ValueError):
             pass
+    return order_date
+
+
+def build_row(card, sku):
     return [
         str(card.get("business_name") or ""),
         "",
@@ -36,7 +40,7 @@ def build_row(card, sku):
         export_project_number(card),
         card["order_number"].rsplit("-", 1)[1],
         "",
-        order_date,
+        export_order_date(card),
         nimbus_forms.SKU_FEATURES[sku].removeprefix("הקלטת פתיח "),
         "",
         "",
