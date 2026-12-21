@@ -44,11 +44,18 @@ def messages(key, item):
 
 
 def with_status(card, receipts):
-    done = {r["feature_key"] for r in receipts}
+    pending = {r["feature_key"] for r in receipts if r.get("forms_pending")}
+    done = {r["feature_key"] for r in receipts if not r.get("forms_pending")}
+    saved = {r["feature_key"]: r["sms_text"] for r in receipts if r.get("sms_text") and not r.get("forms_pending")}
     features = []
     for key, item in feature_items(card.get("features")):
         keys = [k for k, _ in messages(key, item)] if item.get("is_sms") else [key]
-        features.append({**item, "completed": bool(keys) and done.issuperset(keys)})
+        if item.get("is_sms") and keys:
+            item = {**item, "sms_texts": [saved.get(k, text) for k, text in messages(key, item)]}
+        completed = (bool(item.get("sms_completed")) and pending.isdisjoint(keys)) or (
+            bool(keys) and done.issuperset(keys)
+        )
+        features.append({**item, "completed": completed})
     return {**card, "features": features}
 
 
@@ -99,10 +106,13 @@ def sms_entries(row, *, include_unallocated=False):
             continue
         for feature_key, text in messages(key, item):
             receipt = receipts.get(feature_key)
+            if not receipt and item.get("sms_completed"):
+                continue
             if receipt and (receipt["cgr_saved"] or not include_unallocated):
                 continue
             yield {
                 "source": "nimbus", "order_id": row["order_id"], "order_number": row["order_number"],
+                "sms_item_id": item.get("order_item_id"),
                 "feature_key": feature_key, "name": row.get("business_name") or "",
                 "idnumber": str(row.get("business_id") or ""), "text": text,
                 "domain": receipt["domain"] if receipt else str(domain or "").strip(),
@@ -173,11 +183,14 @@ def verify_sms(request, customer):
     raise ValueError("SMS order changed or already completed")
 
 
-def confirm_sms(request, entry, domain, did, number):
-    request("POST", STATUS, json_body={
+def confirm_sms(request, entry, domain, did, number, text):
+    receipt = {
         "order_id": entry["order_id"], "feature_key": entry["feature_key"],
         "numbercgr": number, "domain": domain, "did": did, "cgr_saved": False,
-    })
+        "sms_item_id": entry["sms_item_id"], "sms_text": text, "forms_pending": True,
+    }
+    request("POST", STATUS, json_body=receipt)
+    return receipt
 
 
 def sms_receipt(request, customer):

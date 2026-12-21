@@ -66,13 +66,15 @@ class NimbusFeaturesTest(unittest.TestCase):
             self.assertEqual([c["source"] for c in direct], ["nimbus", "nimbus"])
             self.request.reset_mock()
             customers = sms.load_data().get_json()["customers"]
-            self.request.assert_not_called()
+            self.assertEqual(self.request.call_args.args, ("GET", features.STATUS))
             self.assertEqual(len(customers), 1)
             self.assertEqual(customers[0]["sheet_row"], 2)
             self.assertEqual(customers[0]["numbercgr"], "0772123456")
             self.assertNotIn("order_id", customers[0])
+            self.request.reset_mock()
             self.assertEqual(sms.load_data().get_json()["customers"], [])
-            self.request.assert_called_once()
+            self.assertEqual([c.args[1] for c in self.request.call_args_list],
+                             [features.inbox.TABLE, features.STATUS])
 
     @patch("app.get_gspread_client")
     def test_sheet_failure_does_not_trigger_nimbus(self, client):
@@ -101,8 +103,10 @@ class NimbusFeaturesTest(unittest.TestCase):
         self.assertFalse(features.with_status(self.card, keys[:1])["features"][0]["completed"])
         self.assertTrue(features.with_status(self.card, keys[:2])["features"][0]["completed"])
 
+    @patch("app.nimbus_sms.check_before_creation")
+    @patch("app.nimbus_sms.sync")
     @patch("app.requests.post")
-    def test_edited_text_is_sent_only_to_voipappz(self, post):
+    def test_edited_text_is_sent_to_voipappz_and_forms(self, post, sync, check):
         post.return_value.status_code = 201
         post.return_value.json.return_value = {"success": True}
         customer = {**self.customer, "original_text": "שלום", "text": "שלום מתוקן"}
@@ -110,7 +114,8 @@ class NimbusFeaturesTest(unittest.TestCase):
         self.assertTrue(result["results"][0]["success"])
         self.assertEqual(post.call_args.kwargs["data"]["vml[0][template]"], "שלום מתוקן")
         self.assertEqual(self.row["features"][0]["sms_texts"], ["שלום"])
-        self.assertNotIn("text", self.request.call_args.kwargs["json_body"])
+        self.assertEqual(self.request.call_args.kwargs["json_body"]["sms_text"], "שלום מתוקן")
+        self.assertEqual(sync.call_args.args[1]["sms_text"], "שלום מתוקן")
         for invalid in [{"text": "  "}, {"original_text": "שונה במקור"}]:
             result = self.call("/create-sms", sms.create_sms, [{**customer, **invalid}]).get_json()
             self.assertFalse(result["results"][0]["success"])
@@ -194,11 +199,13 @@ class NimbusFeaturesTest(unittest.TestCase):
 
     def call(self, endpoint, func, customers):
         with sms.app.test_request_context(endpoint, method="POST", json={"customers": customers}):
-            sms.session["logged_in"] = True
+            sms.session.update(logged_in=True, access_level="read_write")
             return func()
 
+    @patch("app.nimbus_sms.check_before_creation")
+    @patch("app.nimbus_sms.sync")
     @patch("app.requests.post")
-    def test_receipt_only_after_confirmed_response(self, post):
+    def test_receipt_only_after_confirmed_response(self, post, sync, check):
         bad = Mock(status_code=200)
         bad.json.return_value = {"errors": ["rejected"]}
         good = Mock(status_code=201)
@@ -209,15 +216,42 @@ class NimbusFeaturesTest(unittest.TestCase):
             self.assertEqual(response.get_json()["results"][0]["success"], expected)
             self.assertEqual(self.request.call_args.args[0], "POST" if expected else "GET")
         receipt = self.request.call_args.kwargs["json_body"]
+        sync.assert_called_once()
         self.assertEqual(receipt["feature_key"], self.customer["feature_key"])
         self.assertFalse(receipt["cgr_saved"])
         self.row["receipts"].append(receipt)
+        self.assertFalse(features.with_status(self.card, [receipt])["features"][0]["completed"])
+        receipt["forms_pending"] = False
         self.call("/create-sms", sms.create_sms, [self.customer])
         self.assertEqual(post.call_count, 3)
         updated = features.with_status(self.card, [receipt])
         self.assertEqual([f["completed"] for f in updated["features"]], [True, False, False])
         receipt["cgr_saved"] = True
         self.assertEqual([c["text"] for c in features.sms_entries(self.row)], ["נוסח נוסף"])
+
+    @patch("app.get_gspread_client")
+    @patch("app.requests.post")
+    @patch("app.nimbus_sms.check_before_creation")
+    @patch("app.nimbus_sms.sync")
+    def test_forms_retry_uses_stored_text_without_recreating(self, sync, check, post, client):
+        post.return_value.status_code = 200
+        post.return_value.json.return_value = {"success": True}
+        sync.side_effect = [requests.Timeout(), RuntimeError("unavailable"), None]
+        edited = dict(self.customer, original_text=self.customer["text"], text="נוסח מתוקן")
+        result = self.call("/create-sms", sms.create_sms, [edited]).get_json()["results"][0]
+        self.assertFalse(result["success"])
+        self.assertTrue(result["forms_pending"])
+        receipt = self.request.call_args.kwargs["json_body"]
+        self.request.return_value.json.return_value = [receipt]
+        self.assertEqual(self.call("/mark-done", sms.mark_done, [self.customer])[1], 502)
+        client.assert_not_called()
+        cgr = client.return_value.open_by_key.return_value.worksheet.return_value
+        cgr.get.return_value = [[receipt["numbercgr"], "", ""]]
+        with patch("app.append_log"):
+            self.assertTrue(self.call("/mark-done", sms.mark_done, [self.customer]).get_json()["ok"])
+        self.assertEqual(sync.call_args.args[1]["sms_text"], "נוסח מתוקן")
+        post.assert_called_once()
+        cgr.batch_update.assert_called_once()
 
     @patch("app.append_log")
     @patch("app.get_gspread_client")

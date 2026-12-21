@@ -90,7 +90,7 @@ def customer_page(request, after):
 def find(request, query, *, single=False):
     field = "order_number" if nimbus_forms.ORDER_NUMBER.fullmatch(query) else "order_suffix"
     rows = request("GET", TABLE, params={
-        "select": ("order_id,card,customer_domain,receipts:nimbus_360_feature_status(feature_key)"
+        "select": ("order_id,card,customer_domain,receipts:nimbus_360_feature_status(feature_key,forms_pending,sms_text)"
                    if single else "order_id,card,customer_domain"),
         field: f"eq.{query}",
         "order": "id.desc",

@@ -39,7 +39,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 from dotenv import load_dotenv
 from flask import session, redirect, url_for
-from services import nimbus_bot_sync, nimbus_features, nimbus_forms, nimbus_order_inbox, nimbus_recording_sync
+from services import nimbus_bot_sync, nimbus_features, nimbus_forms, nimbus_order_inbox, nimbus_recording_sync, nimbus_sms
 from services import nimbus_recordings
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
@@ -6800,8 +6800,16 @@ def get_pending_customers(use_cache=True, allow_stale_on_error=True, *, refresh_
             drafts = nimbus_features.list_drafts(_supabase_request) if supabase_ticketing_enabled() else []
         pending = nimbus_features.active_customers(pending, drafts)
         if not pending and supabase_ticketing_enabled():
-            entries = nimbus_features.pending_sms(_supabase_request, sheet_orders, unallocated=unallocated)
+            entries = nimbus_features.pending_sms(_supabase_request, sheet_orders)
             pending = nimbus_features.active_customers(entries, drafts)
+
+        if supabase_ticketing_enabled():
+            # Keep confirmed numbers reserved even while sheet orders take priority.
+            outstanding = _supabase_request("GET", nimbus_features.STATUS, params={
+                "select": "order_id,feature_key,numbercgr,forms_pending", "cgr_saved": "eq.false",
+                "numbercgr": "not.is.null",
+            }).json()
+            unallocated.extend({**row, "source": "nimbus"} for row in outstanding if row.get("numbercgr"))
 
         try:
             if pending:
@@ -10653,7 +10661,7 @@ def load_data():
             "ok": True,
             "customers": customers,
             "drafts": drafts,
-            "unallocated": [{key: item[key] for key in ("order_id", "feature_key", "source")}
+            "unallocated": [{key: item[key] for key in ("order_id", "feature_key", "source", "forms_pending")}
                             for item in unallocated],
             "inforu_sent_numbers": sorted(inforu_sent_numbers()),
         })
@@ -10795,6 +10803,11 @@ def mark_done():
                     receipt = nimbus_features.sms_receipt(_supabase_request, c)
                 except ValueError:
                     return api_error("טרם התקבל אישור מ־VOIPAPPZ", 409, "not_confirmed")
+                if receipt.get("forms_pending"):
+                    if not current_user_can_write():
+                        return api_error("אין הרשאה לעדכון Forms", 403, "access_denied")
+                    if not sync_confirmed_sms(receipt):
+                        return api_error(SMS_FORMS_RETRY, 502, "forms_pending")
                 receipts.append(receipt)
                 continue
             r = c.get("sheet_row")
@@ -11225,6 +11238,19 @@ def voipappz_confirmed(status_code, body):
                 or str(body.get("message", "")).strip().lower() in {"created", "success", "ok"})
 
 
+SMS_FORMS_RETRY = "ההקמה ב־VOIPAPPZ אושרה. יש ללחוץ על השלמת עדכון Forms ו־NumberCGRT כדי לנסות שוב ללא הקמה חוזרת."
+
+
+def sync_confirmed_sms(receipt):
+    try:
+        nimbus_sms.sync(_supabase_request, receipt)
+        return True
+    except (nimbus_forms.FormsConfigurationError, nimbus_forms.FormsResponseError,
+            RuntimeError, ValueError, requests.RequestException, KeyError, TypeError, AttributeError) as exc:
+        app.logger.warning("SMS Forms sync pending for %s (%s)", receipt["order_id"], type(exc).__name__)
+        return False
+
+
 @app.route("/create-sms", methods=["POST"])
 def create_sms():
 
@@ -11278,16 +11304,25 @@ def create_sms():
         if c.get("source") == "nimbus" or c.get("order_id"):
             if not session.get("logged_in"):
                 return api_error("Login required", 401, "login_required")
+            if not current_user_can_write():
+                return api_error("אין הרשאה להקמת SMS", 403, "access_denied")
             try:
                 entry = nimbus_features.verify_sms(_supabase_request, c)
                 if nimbus_features.draft_key(entry) in hidden:
                     raise ValueError("Draft order")
                 if entry["confirmed"]:
+                    receipt = nimbus_features.sms_receipt(_supabase_request, c)
+                    if not sync_confirmed_sms(receipt):
+                        results.append({"domain": entry["domain"], "success": False,
+                                        "forms_pending": True, "message": SMS_FORMS_RETRY})
+                        continue
                     results.append({"domain": entry["domain"], "success": True, "message": SMS_CREATED_MESSAGE})
                     continue
                 if not did or not number or not template:
                     raise ValueError("Missing Nimbus SMS fields")
-            except (ValueError, RuntimeError, requests.RequestException):
+                nimbus_sms.check_before_creation(_supabase_request, entry)
+            except (ValueError, RuntimeError, requests.RequestException,
+                    nimbus_forms.FormsConfigurationError, nimbus_forms.FormsResponseError):
                 results.append({"domain": domain, "success": False,
                                 "message": "לא ניתן לאמת את פרטי ההזמנה. יש לרענן את הרשימה."})
                 continue
@@ -11318,11 +11353,15 @@ def create_sms():
             if voipappz_confirmed(r.status_code, resp):
                 if entry:
                     try:
-                        nimbus_features.confirm_sms(_supabase_request, entry, domain, did, number)
+                        receipt = nimbus_features.confirm_sms(_supabase_request, entry, domain, did, number, template)
                         invalidate_sms_sheet_cache()
                     except (RuntimeError, requests.RequestException):
                         results.append({"domain": domain, "success": False,
                                         "message": "ההקמה אושרה אך שמירת האישור נכשלה. יש לבדוק לפני יצירה חוזרת."})
+                        continue
+                    if not sync_confirmed_sms(receipt):
+                        results.append({"domain": domain, "success": False,
+                                        "forms_pending": True, "message": SMS_FORMS_RETRY})
                         continue
                 results.append({
                     "domain": domain,

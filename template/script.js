@@ -322,7 +322,9 @@ function showUnallocated(items){
   unallocatedSms = items;
   const button = document.getElementById("complete-cgr");
   button.hidden = !items.length;
-  button.textContent = `השלמת עדכון NumberCGRT (${items.length})`;
+  button.textContent = items.some(item => item.forms_pending)
+    ? `השלמת עדכון Forms ו־NumberCGRT (${items.length})`
+    : `השלמת עדכון NumberCGRT (${items.length})`;
 }
 
 /* Load data */
@@ -1250,6 +1252,7 @@ function formatSmsResponse(response){
 function formatSmsResultLine(result){
   const domain = (result.domain || "UNKNOWN").trim() || "UNKNOWN";
 
+  if(result.forms_pending) return `⚠️ ${domain} — ${result.message}`;
   if(result.success){
     return `✅ ${domain} Created`;
   }
@@ -1561,7 +1564,9 @@ async function runCreateSmsStep(selected = getSelectedSmsCustomers()){
     const results = Array.isArray(json.results) ? json.results : [];
     const lines = results.map(formatSmsResultLine).filter(Boolean);
     const allSuccessful = results.length === selected.length && results.every(result => result?.success);
-    const created = selected.filter((item, i) => item.order_id && results[i]?.success);
+    const created = selected.flatMap((item, i) =>
+      item.order_id && (results[i]?.success || results[i]?.forms_pending)
+        ? [{...item, forms_pending: !!results[i].forms_pending}] : []);
     const completed = new Set(created.map(smsRowKey));
     loadedData = loadedData.filter(item => !completed.has(smsRowKey(item)));
     if(created.length) showUnallocated([...unallocatedSms, ...created]);

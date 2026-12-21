@@ -342,7 +342,26 @@ def customer_card_items(payload):
         candidates = [item for raw, item in sms_items if matches_sms_unit(raw, unit)]
         if len(candidates) == 1:
             candidates[0]["sms_texts"].append(message)
+    for raw, item in sms_items:
+        tasks = sms_tasks(payload, raw.get("order_item_id"))
+        if len(tasks) != 1 or len(item["sms_texts"]) > 1:
+            continue
+        task = tasks[0]
+        completed = task.get("status") == "completed"
+        value = (task.get("result" if completed else "configuration") or {}).get("sms_text")
+        if isinstance(value, str) and value.strip():
+            item["sms_texts"] = [value.strip()]
+        if completed:
+            item["sms_completed"] = True
     return items
+
+
+def sms_tasks(payload, item_id):
+    return [
+        task for task in payload.get("technical_preparation") or []
+        if item_id and task.get("task_type") == "sms"
+        and any(source.get("order_item_id") == item_id for source in task.get("sources") or [])
+    ]
 
 
 def matches_sms_unit(item, unit):

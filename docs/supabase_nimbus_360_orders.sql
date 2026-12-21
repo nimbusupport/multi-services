@@ -55,6 +55,10 @@ create table if not exists public.nimbus_360_feature_status (
     cgr_saved boolean not null default true,
     primary key (order_id, feature_key)
 );
+alter table public.nimbus_360_feature_status
+    add column if not exists sms_text text,
+    add column if not exists sms_item_id text,
+    add column if not exists forms_pending boolean not null default false;
 alter table public.nimbus_360_feature_status enable row level security;
 revoke all on public.nimbus_360_feature_status from public, anon, authenticated;
 grant select, insert, update on public.nimbus_360_feature_status to service_role;
