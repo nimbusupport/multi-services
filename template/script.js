@@ -18,7 +18,7 @@ const SMS_GUIDE_STEPS = {
   2: "יש לבחור את הלקוח או הלקוחות לביצוע SMS ולסמן ב-V. אפשר לבחור את כלל הלקוחות בלחיצה על Select All.",
   3: "Inforu Mail שולח בקשת אימות לספק SMS באמצעות מייל מ-support@nimbusip.com. שירות SMS יעבוד אחרי הוספת זיהוי שולח בצד הספק. אחרי הודעת \"נשלח ל-Inforu\" אפשר להתקדם לשלב הבא.",
   4: "Create SMS שולח בקשה למערכת VOIPAPPZ ליצירת לקוח. יצירה למספר לקוחות יכולה לקחת 2-5 דקות, יש להמתין להודעת סיום. חשוב: אם קיים לקוח עם אותו שם או אותו NumberCGRT במערכת VOIPAPPZ תתקבל שגיאה ויש לשנות את שם הלקוח או את המספר.",
-  5: "Status Done שולח דוח יצירה לגוגל: NumberCGRT עם מספר דומיין, תאריך יצירה, ומסמן את המספר בשימוש."
+  5: "Status Done מסמן את הלקוחות שנבחרו כבוצעו מחוץ למערכת. הפעולה מעדכנת רק את הסטטוס, ללא הקמת שירות או הקצאת NumberCGRT."
 };
 
 /* Helpers */
@@ -888,51 +888,6 @@ function validateNoDuplicatesBeforeExport(selected){
   return true;
 }
 
-/* Mark done */
-async function markDoneSelected(){
-
-    const selected = getSelected();
-  
-    if(selected.length === 0){
-      alert("לא נבחרו לקוחות.");
-      return;
-    }
-  
-    const customers = selected.map(x => ({
-      sheet_row: x.sheet_row,
-      name: x.name || "",
-      domain: (x.domain || "").trim(),
-      did: (x.did || "").trim(),
-      cgr_row: x.cgr_row   // ✅ THIS IS THE FIX
-    }));
-  
-    try{
-  
-      const res = await fetch('/mark-done', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ customers })
-      });
-
-      const json = await readJsonResponse(res);
-  
-      if(!res.ok || !json.ok){
-        alert("שגיאה בעדכון סטטוס: " + (json.message || "Unknown"));
-        return;
-      }
-
-      showAppSuccess(`עודכן ל"בוצע": ${json.updated} לקוחות`);
-  
-      await loadData();
-  
-    }catch(e){
-
-      alert("שגיאה בעדכון סטטוס: " + formatErrorMessage(e));
-  
-    }
-  
-  }
-
 /* Export CSV */
 async function exportSelected(){
   let selected = getSelected();
@@ -1374,7 +1329,11 @@ async function runMarkDoneStepForCustomers(customers, options = {}){
     return { ok: false, message: "לא נבחרו לקוחות." };
   }
 
-  const payloadCustomers = selected.map(x => ({
+  const payloadCustomers = selected.map(x => options.statusOnly ? {
+    source: x.source, order_id: x.order_id, feature_key: x.feature_key, sms_item_id: x.sms_item_id,
+    sheet_row: x.sheet_row, draft_key: x.draft_key, original_text: x.original_text,
+    domain: (x.domain || "").trim()
+  } : ({
     source: x.source, order_id: x.order_id, feature_key: x.feature_key,
     sheet_row: x.sheet_row,
     name: x.name || "",
@@ -1384,7 +1343,7 @@ async function runMarkDoneStepForCustomers(customers, options = {}){
   }));
 
   try{
-    const res = await fetch("/mark-done", {
+    const res = await fetch(options.statusOnly ? "/sms/status-done" : "/mark-done", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ customers: payloadCustomers })
@@ -1417,10 +1376,6 @@ async function runMarkDoneStepForCustomers(customers, options = {}){
       message: `שגיאה בעדכון סטטוס: ${formatErrorMessage(e)}`
     };
   }
-}
-
-async function runMarkDoneStep(){
-  return runMarkDoneStepForCustomers(getSelected());
 }
 
 async function runInforuMailStep(selected = getSelectedSmsCustomers()){
@@ -1736,13 +1691,24 @@ async function reserveNumberCgrStepForCustomers(customers){
 }
 
 async function markDoneSelected(){
-  const result = await runMarkDoneStep();
-  if(result.ok){
-    showAppSuccess(result.message);
+  if(smsCreationRunning || changingDraft) return;
+  const selected = getSelected();
+  if(!selected.length){
+    showAppNotice("לא נבחרו לקוחות.", "error");
     return;
   }
-
-  showAppNotice(result.message, "error");
+  smsCreationRunning = true;
+  const button = document.getElementById("sms-status-done");
+  button.disabled = true;
+  try{
+    const result = await runMarkDoneStepForCustomers(selected, {statusOnly:true});
+    if(result.ok) showAppSuccess(result.message);
+    else showAppNotice(result.message, "error");
+  }finally{
+    button.disabled = false;
+    smsCreationRunning = false;
+    setCounts();
+  }
 }
 
 async function sendInforuMail(){

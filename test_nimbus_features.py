@@ -202,6 +202,51 @@ class NimbusFeaturesTest(unittest.TestCase):
             sms.session.update(logged_in=True, access_level="read_write")
             return func()
 
+    @patch("app.get_gspread_client")
+    @patch("app.nimbus_sms.sync")
+    @patch("app.requests.post")
+    def test_external_done_changes_only_selected_sms_without_allocation(self, post, sync, sheets):
+        selected = dict(self.customer, original_text=self.customer["text"], text="עריכה זמנית")
+        result = self.call("/sms/status-done", sms.sms_status_done, [selected])
+        self.assertEqual(result.get_json(), {"ok": True, "updated": 1})
+        self.assertEqual(self.request.call_args.args, ("POST", features.STATUS))
+        saved, = self.request.call_args.kwargs["json_body"]
+        self.assertEqual(saved, {"order_id": self.order_id, "feature_key": self.customer["feature_key"],
+                                 "domain": "6658", "sms_item_id": "one"})
+        self.row["receipts"] = [{**saved, "cgr_saved": True, "forms_pending": False}]
+        self.assertEqual(list(features.sms_entries(self.row, include_unallocated=True)), self.entries[1:])
+        card = features.with_status(self.card, self.row["receipts"])
+        self.assertEqual([f["completed"] for f in card["features"]], [True, False, False])
+        self.assertEqual(card["features"][0]["sms_texts"], ["שלום"])
+        post.assert_not_called()
+        sync.assert_not_called()
+        sheets.assert_not_called()
+
+    def test_external_done_rejects_stale_selection_drafts_and_read_only(self):
+        selected = [dict(c, original_text=c["text"]) for c in self.entries]
+        for invalid in ({"feature_key": "HOT-000484:1"}, {"original_text": "שונה"}):
+            customers = [selected[0], {**selected[1], **invalid}]
+            self.assertEqual(self.call("/sms/status-done", sms.sms_status_done, customers)[1], 409)
+        self.drafts.return_value = [{"draft_key": features.draft_key(self.customer)}]
+        self.assertEqual(self.call("/sms/status-done", sms.sms_status_done, selected)[1], 409)
+        with sms.app.test_request_context("/sms/status-done", method="POST", json={"customers": selected}):
+            sms.session.update(logged_in=True, access_level="read_only")
+            self.assertEqual(sms.sms_status_done()[1], 403)
+        self.assertTrue(all(c.args[0] == "GET" for c in self.request.call_args_list))
+
+    @patch("app.get_gspread_client")
+    def test_external_sheet_done_only_updates_status_column(self, client):
+        book = client.return_value.open_by_key.return_value
+        sheet = book.worksheet.return_value
+        sheet.get_all_values.return_value = [
+            [], ["עסק", "", "", "", "09905", "", "", sms.STATUS_PENDING, "", "שלום", sms.K_REQUIRED_VALUE],
+        ]
+        customer = dict(sheet_row=2, draft_key="order:9905", original_text="שלום", domain="1000", cgr_row=314)
+        result = self.call("/sms/status-done", sms.sms_status_done, [customer])
+        self.assertTrue(result.get_json()["ok"])
+        book.worksheet.assert_called_once_with(sms.SHEET_NAME)
+        sheet.batch_update.assert_called_once_with([{"range": "H2", "values": [["בוצע"]]}])
+
     @patch("app.nimbus_sms.check_before_creation")
     @patch("app.nimbus_sms.sync")
     @patch("app.requests.post")

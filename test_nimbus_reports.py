@@ -86,3 +86,37 @@ class NimbusReportTests(unittest.TestCase):
         self.assertEqual((item["project_manager"], item["status"]), ("דנה כהן", "בוצע"))
         self.assertEqual(item["date"], "2026-12-12")
         self.assertIn("Nimbus 360", item["sheet"])
+
+    def test_external_sms_counts_once_for_missing_domain_on_mark_date(self):
+        self.cards.append(card("00909", "דנה כהן"))
+        self.receipts.append(dict(order_id="00909", feature_key="HOT-000049:1:0",
+                                  numbercgr=None, domain="6769", confirmed_at="2026-12-20T08:00:00Z"))
+        self.receipts.append(dict(self.receipts[-1]))
+        result = app.build_feature_status_dashboard("2026-12", status_filter="בוצע")
+        self.assertEqual(result["summary"]["done_count"], 4)
+        self.assertEqual(app.get_feature_report_counts("2026-12")["total"], 4)
+        self.assertEqual(app.get_feature_report_counts("2026-10")["total"], 0)
+
+    def test_existing_domain_keeps_original_date_and_distinct_real_numbers(self):
+        self.cards.append(card("29865", "דנה כהן"))
+        self.receipts.append(dict(order_id="29865", feature_key="HOT-000049:1:0",
+                                  numbercgr=None, domain="6769", confirmed_at="2027-01-02T08:00:00Z"))
+        self.sheets[app.CGR_SHEET_NAME].append(["772327458", "", "6769", "12/17/2026", "TRUE", "0772327458"])
+        result = app.build_feature_status_dashboard("2026-12", status_filter="בוצע")
+        self.assertEqual(result["summary"]["done_count"], 4)
+        item, = [entry for entry in result["entries"] if entry["order_id"] == "ORD-2026-29865"]
+        self.assertEqual(item["date"], "2026-12-17")
+        self.assertEqual(app.get_feature_report_counts("2027-01")["total"], 0)
+        self.assertEqual(app.get_feature_report_counts("2026-12")["total"], 4)
+        self.sheets[app.CGR_SHEET_NAME].append(["0772327499", "", "6769", "12/01/2026", "TRUE"])
+        self.assertEqual(app.get_feature_report_counts("2026-12", use_cache=False)["total"], 5)
+
+    def test_existing_nimbus_domain_not_counted_twice(self):
+        self.receipts[0]["domain"] = "6769"
+        self.cards.append(card("29865", "דנה כהן"))
+        self.receipts.append(dict(order_id="29865", feature_key="HOT-000049:1:0",
+                                  numbercgr=None, domain="6769", confirmed_at="2026-12-20T08:00:00Z"))
+        self.assertEqual(app.get_feature_report_counts("2026-12")["total"], 3)
+        self.assertEqual(app.build_feature_status_dashboard("2026-12")["summary"]["done_count"], 3)
+        query = app.build_feature_status_dashboard(query_type="order_id", query_text="29865")
+        self.assertEqual(query["entries"][0]["status"], "בוצע")

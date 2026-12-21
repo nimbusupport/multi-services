@@ -41,11 +41,11 @@ def receipts(request, *, sms_only=False):
     offset = 0
     while True:
         params = {
-            "select": "order_id,feature_key,confirmed_at,numbercgr,forms_pending",
+            "select": "order_id,feature_key,confirmed_at,numbercgr,domain,forms_pending",
             "order": "order_id,feature_key", "limit": 500, "offset": offset,
         }
         if sms_only:
-            params["numbercgr"] = "not.is.null"
+            params["or"] = "(" + ",".join(f"feature_key.like.{sku}:*" for sku in sorted(forms.SMS_SKUS)) + ")"
         rows = request("GET", features.STATUS, params=params).json()
         yield from rows
         if len(rows) < 500:
@@ -54,13 +54,18 @@ def receipts(request, *, sms_only=False):
 
 
 def sms_completions(receipts, allocations):
-    """One completion per CGR number across months. A delayed sheet write cannot move it."""
+    """Keep real allocations distinct. Manual Done can fill a missing domain only once."""
     result = {}
+    manual = []
     for receipt in receipts:
-        number = number_key(receipt.get("numbercgr"))
-        if not number or receipt["feature_key"].split(":")[0] not in forms.SMS_SKUS:
+        if receipt["feature_key"].split(":")[0] not in forms.SMS_SKUS:
             continue
+        number = number_key(receipt.get("numbercgr"))
         date = local_date(receipt.get("confirmed_at"))
+        if not number:
+            if date and not receipt.get("forms_pending"):
+                manual.append(dict(receipt, date=date))
+            continue
         if receipt.get("forms_pending") or not date:
             result.setdefault(number, None)
         elif not result.get(number) or date < result[number]["date"]:
@@ -68,8 +73,24 @@ def sms_completions(receipts, allocations):
     for index, number, domain, date in allocations:
         key = number_key(number)
         if key and date:
-            result.setdefault(key, dict(row=index, business_name=domain or number, date=date))
-    return [item for item in result.values() if item]
+            result.setdefault(key, dict(row=index, domain=domain, business_name=domain or number, date=date))
+    completed = [item for item in result.values() if item]
+    by_domain = {}
+    for item in sorted(completed, key=lambda x: x["date"]):
+        domain = str(item.get("domain") or "").strip().casefold()
+        if domain:
+            by_domain[domain] = item
+    for item in sorted(manual, key=lambda x: x["confirmed_at"]):
+        domain = str(item.get("domain") or "").strip().casefold()
+        key = domain or (item["order_id"], item["feature_key"])
+        existing = by_domain.get(key)
+        if existing is None:
+            completed.append(item)
+            by_domain[key] = item
+        elif not existing.get("order_id"):
+            # Give an anonymous worksheet allocation its order identity, retaining its actual date.
+            existing.update(order_id=item["order_id"], feature_key=item["feature_key"])
+    return completed
 
 
 def orders(request):
@@ -106,7 +127,12 @@ def status_rows(cards, receipts, completions):
                 for message_key in keys:
                     receipt = recorded.get(message_key)
                     if receipt and not receipt.get("forms_pending"):
-                        continue  # Already counted by NumberCGR.
+                        if not receipt.get("numbercgr") and not any(
+                            c["feature_key"] == message_key for c in sms[order_id]
+                        ):
+                            # Keep additional orders searchable without adding monthly executions.
+                            by_service[service].append(dict(base, status="בוצע", date=local_date(receipt["confirmed_at"])))
+                        continue
                     done = item.get("sms_completed") and not receipt
                     by_service[service].append(dict(base, status="בוצע" if done else "ממתין",
                                                     forms_pending=bool(receipt)))

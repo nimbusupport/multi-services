@@ -7106,7 +7106,7 @@ def sms_report_completions(spreadsheet, receipts):
     config = FEATURE_REPORT_SERVICES["sms"]
     rows = spreadsheet.worksheet(config["sheet"]).get_all_values()[1:]
     allocations = (
-        (index, row[CGR_COL_NUMBER - 1], row[CGR_COL_DOMAIN - 1],
+        (index, (row[5].strip() if len(row) > 5 else "") or row[CGR_COL_NUMBER - 1], row[CGR_COL_DOMAIN - 1],
          parse_report_date(row[CGR_COL_DATE - 1], config["date_order"]))
         for index, row in enumerate(rows, 2)
         if len(row) >= CGR_COL_USED and report_checkbox_marked(row[CGR_COL_USED - 1])
@@ -7481,7 +7481,9 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
         if use_nimbus:
             cards, receipts = orders_job.result(), receipts_job.result()
     monthly_sms = not str(query_text or "").strip() and not project_manager_filter
-    completions = (sms_report_completions(spreadsheet, receipts) if monthly_sms
+    manual_sms = any(not r.get("numbercgr") and r["feature_key"].split(":")[0] in nimbus_forms.SMS_SKUS
+                     for r in receipts)
+    completions = (sms_report_completions(spreadsheet, receipts) if monthly_sms or manual_sms
                    else nimbus_reports.sms_completions(receipts, []))
     nimbus_rows = nimbus_reports.status_rows(cards, receipts, completions)
     available_project_managers = {
@@ -10790,6 +10792,54 @@ def domain_by_order():
         "found": bool(domain),
         "domain": domain,
     })
+
+
+@app.post("/sms/status-done")
+def sms_status_done():
+    """Manual completion for customers already provisioned outside the application."""
+    if not session.get("logged_in") or not current_user_can_write():
+        return api_error("אין הרשאה לעדכון סטטוס", 403, "access_denied")
+    payload = request.get_json(silent=True)
+    customers = payload.get("customers") if isinstance(payload, dict) else None
+    if not isinstance(customers, list) or not customers or not all(isinstance(c, dict) for c in customers):
+        return api_error("יש לבחור לקוחות", 400, "missing_customers")
+    try:
+        drafts = nimbus_features.list_drafts(_supabase_request) if supabase_ticketing_enabled() else []
+        hidden = {d["draft_key"] for d in drafts}
+        if all(c.get("order_id") and not c.get("sheet_row") for c in customers):
+            nimbus_features.mark_external_sms(_supabase_request, customers, hidden)
+        elif all(not c.get("order_id") and c.get("source") != "nimbus"
+                 and type(c.get("sheet_row")) is int for c in customers):
+            sheet = get_gspread_client().open_by_key(SPREADSHEET_ID).worksheet(SHEET_NAME)
+            rows = sheet.get_all_values()
+            updates = {}
+            for customer in customers:
+                index = customer["sheet_row"]
+                if index in updates or not 2 <= index <= len(rows):
+                    raise ValueError("Invalid sheet row")
+                row = rows[index - 1]
+                if (len(row) < COL_K or row[COL_STATUS - 1].strip() != STATUS_PENDING
+                        or row[COL_K - 1].strip() != K_REQUIRED_VALUE
+                        or not row[COL_SMS_TEXT - 1].strip()
+                        or row[COL_SMS_TEXT - 1].strip() != customer.get("original_text")):
+                    raise ValueError("Sheet row changed")
+                key = nimbus_features.draft_key({
+                    "sheet_row": index, "order_number": row[4], "name": row[COL_NAME - 1].strip(),
+                    "idnumber": row[COL_IDNUMBER - 1].strip(),
+                })
+                if key in hidden or key != customer.get("draft_key"):
+                    raise ValueError("Sheet customer changed")
+                updates[index] = {"range": gspread.utils.rowcol_to_a1(index, COL_STATUS), "values": [[STATUS_DONE]]}
+            sheet.batch_update(list(updates.values()))
+        else:
+            raise ValueError("Invalid selection")
+    except (ValueError, TypeError):
+        return api_error("הבחירה אינה עדכנית. יש לרענן את הרשימה ולבחור שוב.", 409, "stale_selection")
+    except (RuntimeError, requests.RequestException, gspread.exceptions.GSpreadException):
+        return api_error("עדכון הסטטוס נכשל. יש לרענן את הרשימה.", 502, "status_failed")
+    invalidate_sms_sheet_cache()
+    invalidate_feature_report_cache()
+    return jsonify({"ok": True, "updated": len(customers)})
 
 
 @app.route("/mark-done", methods=["POST"])

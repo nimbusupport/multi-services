@@ -183,6 +183,33 @@ def verify_sms(request, customer):
     raise ValueError("SMS order changed or already completed")
 
 
+def mark_external_sms(request, customers, hidden):
+    """Record status only. Never turn a suggested number into an allocation."""
+    ids = list(dict.fromkeys(str(UUID(str(c.get("order_id")))) for c in customers))
+    pending = {}
+    for offset in range(0, len(ids), 40):
+        rows = request("GET", inbox.TABLE, params={
+            "order_id": f"in.({','.join(ids[offset:offset + 40])})", "select": SMS_SELECT,
+        }).json()
+        for row in rows:
+            for entry in sms_entries(row):
+                if draft_key(entry) not in hidden:
+                    pending[entry["order_id"], entry["feature_key"]] = entry
+    selected = []
+    for customer in customers:
+        key = customer["order_id"], customer.get("feature_key")
+        entry = pending.pop(key, None)
+        if (not entry or entry["sms_item_id"] != customer.get("sms_item_id")
+                or entry["text"] != customer.get("original_text")):
+            raise ValueError("Stale or invalid SMS selection")
+        selected.append({
+            "order_id": entry["order_id"], "feature_key": entry["feature_key"],
+            "domain": entry["domain"] or str(customer.get("domain") or "").strip() or None,
+            "sms_item_id": entry["sms_item_id"],
+        })
+    request("POST", STATUS, json_body=selected, prefer="resolution=ignore-duplicates")
+
+
 def confirm_sms(request, entry, domain, did, number, text):
     receipt = {
         "order_id": entry["order_id"], "feature_key": entry["feature_key"],

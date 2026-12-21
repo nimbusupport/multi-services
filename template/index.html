@@ -69,7 +69,7 @@ CSV Download
 Open Inforu Log
 </button>
 
-<button class="btn-green" onclick="markDoneSelected()">
+<button id="sms-status-done" class="btn-green" onclick="markDoneSelected()" title="סימון שירות שכבר הוקם כבוצע, ללא הקצאת מספר">
 <span class="dot dot-green"></span>
 Status Done
 </button>
@@ -115,6 +115,7 @@ Fireberry Sync לטעינת לקוחות.
 </div>
 <div class="guide-highlight">
 כפתור START Create מפעיל ברצף את Inforu Mail, אחר כך Create SMS, ורק אם שני השלבים מצליחים הוא ממשיך ל-Status Done ומציג הודעת סיכום אחת מרוכזת.
+<br>לשירות שכבר הוקם מחוץ למערכת, סמנו את הלקוחות ולחצו על Status Done. הפעולה תעדכן רק את הסטטוס ולא תקצה NumberCGRT.
 </div>
 </div>
 
