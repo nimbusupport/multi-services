@@ -120,14 +120,16 @@ Fireberry Sync לטעינת לקוחות.
 
 <div class="sms-lookup card">
 <div class="lookup-title">בדיקת Domain שנוצר</div>
-<div class="lookup-row">
-<input id="smsDomainLookupInput" class="search" type="text" placeholder="הקלד Domain" />
-<button class="btn-blue" type="button" onclick="lookupSmsDomain()">
+<form class="lookup-row" onsubmit="event.preventDefault(); lookupSmsDomain()">
+<input id="smsDomainLookupInput" class="search" type="search" placeholder="הקלד Domain" aria-label="חיפוש לפי דומיין" required />
+<button class="btn-blue" type="submit">
 <i class="fa-solid fa-magnifying-glass"></i>
 Search
 </button>
-</div>
-<div id="smsDomainLookupResult" class="lookup-result"></div>
+<button class="btn-ghost" type="button" onclick="lookupSmsDomain(true)">הצג את כל הלקוחות</button>
+<button class="btn-ghost" id="smsLookupClose" type="button" onclick="closeSmsLookup()" hidden>סגור רשימה</button>
+</form>
+<div id="smsDomainLookupResult" class="lookup-result" aria-live="polite"></div>
 </div>
 
 <div class="sms-manual-launch card">

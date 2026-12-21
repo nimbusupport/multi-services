@@ -41,7 +41,7 @@ from googleapiclient.http import MediaIoBaseDownload
 from dotenv import load_dotenv
 from flask import session, redirect, url_for
 from services import nimbus_bot_sync, nimbus_features, nimbus_forms, nimbus_order_inbox, nimbus_recording_sync, nimbus_sms
-from services import nimbus_recordings, nimbus_reports
+from services import nimbus_recordings, nimbus_reports, sms_lookup
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -10720,37 +10720,31 @@ def sms_domain_lookup():
         return redirect(url_for("login"))
 
     payload = request.get_json(silent=True) or {}
-    domain = (payload.get("domain") or "").strip()
-
-    if not domain:
+    domain = str(payload.get("domain") or "").strip()
+    if not domain and payload.get("all") is not True:
         return jsonify({"ok": False, "message": "Missing domain"}), 400
 
-    client = get_gspread_client()
-    sheet_names = ["\u05d7\u05d9\u05e4", CGR_SHEET_NAME]
-    last_error = None
+    def legacy_rows():
+        book = get_gspread_client().open_by_key(SPREADSHEET_ID)
+        return book.worksheet(CGR_SHEET_NAME).get("C2:F")
 
-    for sheet_name in sheet_names:
-        try:
-            ws = client.open_by_key(SPREADSHEET_ID).worksheet(sheet_name)
-            data = ws.get_all_values()
-            for row in data:
-                row_domain = row[2].strip() if len(row) >= 3 else ""
-                if row_domain == domain:
-                    return jsonify({
-                        "ok": True,
-                        "found": True,
-                        "domain": row_domain,
-                        "date": row[3].strip() if len(row) >= 4 else "",
-                        "did": row[5].strip() if len(row) >= 6 else "",
-                        "sheet": sheet_name,
-                    })
-        except Exception as e:
-            last_error = e
-
-    if last_error:
-        print("SMS domain lookup warning:", last_error)
-
-    return jsonify({"ok": True, "found": False})
+    records, rows, unavailable = [], [], []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        jobs = {CGR_SHEET_NAME: pool.submit(legacy_rows)}
+        if supabase_ticketing_enabled():
+            for table in (nimbus_features.STATUS, sms_lookup.ALLOCATIONS):
+                jobs[table] = pool.submit(list, sms_lookup.saved_rows(_supabase_request, table))
+        for source, job in jobs.items():
+            try:
+                (rows if source == CGR_SHEET_NAME else records).extend(job.result())
+            except Exception as exc:
+                app.logger.warning("SMS lookup failed for %s (%s)", source, type(exc).__name__)
+                unavailable.append(source)
+    if len(unavailable) == len(jobs):
+        return api_error("לא ניתן לטעון את נתוני ההקמות כרגע", 502, "lookup_unavailable")
+    items = sms_lookup.combine(records, rows, domain, parse_report_date, report_checkbox_marked, CGR_SHEET_NAME)
+    return jsonify({"ok": True, "found": bool(items), "items": items, "partial": bool(unavailable),
+                    **(items[0] if items else {})}), 200, {"Cache-Control": "private, no-store"}
 
 
 @app.route("/domain-by-order", methods=["POST"])
@@ -11251,6 +11245,8 @@ def sync_confirmed_sms(receipt):
 
 @app.route("/create-sms", methods=["POST"])
 def create_sms():
+    if not session.get("logged_in") or not current_user_can_write():
+        return api_error("אין הרשאה להקמת SMS", 403, "access_denied")
 
     payload = request.get_json(silent=True) or {}
     customers = payload.get("customers", [])
@@ -11260,8 +11256,6 @@ def create_sms():
 
     hidden = set()
     if any(c.get("draft_key") or c.get("order_id") for c in customers):
-        if not session.get("logged_in"):
-            return api_error("Login required", 401, "login_required")
         try:
             hidden = {row["draft_key"] for row in nimbus_features.list_drafts(_supabase_request)}
         except (RuntimeError, requests.RequestException):
@@ -11285,6 +11279,10 @@ def create_sms():
             results.append({"domain": domain, "success": False, "message": "ההזמנה בטיוטה. יש להחזיר אותה לממתינים"})
             continue
 
+        if not number:
+            results.append({"domain": domain, "success": False, "message": "יש למלא NumberCGRT"})
+            continue
+
         if not template and (c.get("order_id") or c.get("sheet_row")):
             results.append({"domain": domain, "success": False, "message": "יש למלא נוסח SMS"})
             continue
@@ -11300,10 +11298,6 @@ def create_sms():
 
         entry = None
         if c.get("source") == "nimbus" or c.get("order_id"):
-            if not session.get("logged_in"):
-                return api_error("Login required", 401, "login_required")
-            if not current_user_can_write():
-                return api_error("אין הרשאה להקמת SMS", 403, "access_denied")
             try:
                 entry = nimbus_features.verify_sms(_supabase_request, c)
                 if nimbus_features.draft_key(entry) in hidden:
@@ -11360,6 +11354,16 @@ def create_sms():
                     if not sync_confirmed_sms(receipt):
                         results.append({"domain": domain, "success": False,
                                         "forms_pending": True, "message": SMS_FORMS_RETRY})
+                        continue
+                else:
+                    try:
+                        sms_lookup.save_confirmation(_supabase_request, c, domain, number, did)
+                    except (RuntimeError, requests.RequestException) as exc:
+                        app.logger.warning("SMS allocation write failed (%s)", type(exc).__name__)
+                        results.append({
+                            "domain": domain, "success": True, "response": SMS_CREATED_MESSAGE,
+                            "warning": "ההקמה אושרה אך השמירה ב־Supabase נכשלה. אין לבצע הקמה חוזרת.",
+                        })
                         continue
                 results.append({
                     "domain": domain,

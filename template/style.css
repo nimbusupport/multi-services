@@ -739,13 +739,17 @@ margin-top:10px;
 align-items:center;
 }
 
-.lookup-pill{
-padding:7px 12px;
-border-radius:18px;
-background:#fff;
-border:1px solid #d7d3c8;
-font-size:13px;
-}
+.sms-lookup [hidden], .lookup-result:empty { display:none; }
+.lookup-pager { display:flex; align-items:center; gap:10px; flex-wrap:wrap; width:100%; font-size:13px; }
+.lookup-pager span { margin-inline-end:auto; color:#587192; }
+.lookup-pager button:disabled { opacity:.45; cursor:default; }
+.lookup-scroll { width:100%; min-width:0; max-height:390px; overflow:auto; border-radius:12px; border:1px solid #dbe6f5; }
+.lookup-scroll table { margin:0; border:none; overflow:visible; }
+.lookup-scroll thead th { position:sticky; top:0; z-index:1; background:#eef5ff; color:#34577f; }
+.lookup-scroll tbody td { vertical-align:middle; font-variant-numeric:tabular-nums; }
+.sms-lookup .lookup-number { background:none; color:#13589f; border:0; padding:3px; font:inherit; font-weight:700; box-shadow:none; cursor:pointer; }
+.lookup-number:hover { text-decoration:underline; }
+.lookup-number i { margin-left:5px; }
 
 .lookup-missing{
 color:#c32424;

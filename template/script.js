@@ -217,43 +217,97 @@ function showSmsGuideStep(step){
   });
 }
 
-async function lookupSmsDomain(){
+let lookupController;
+let lookupRecords = [];
+const lookupPageSize = 20;
+
+function closeSmsLookup(){
+  lookupController?.abort();
+  lookupRecords = [];
+  document.getElementById("smsDomainLookupResult").replaceChildren();
+  document.getElementById("smsLookupClose").hidden = true;
+}
+
+function renderLookupPage(page){
+  const start = page * lookupPageSize;
+  const rows = lookupRecords.slice(start, start + lookupPageSize);
+  const target = document.getElementById("smsLookupRows");
+  target.innerHTML = rows.map(item => `
+    <tr>
+      <td><bdi>${escapeHtml(item.domain)}</bdi></td>
+      <td><button class="lookup-number" type="button" title="העתקת NumberCGRT" dir="ltr">
+        ${escapeHtml(item.numbercgr)} <i class="fa-regular fa-copy" aria-hidden="true"></i>
+      </button></td>
+      <td><bdi dir="ltr">${escapeHtml(item.date || "ללא תאריך")}</bdi></td>
+      <td><bdi>${escapeHtml(item.name || "—")}</bdi></td>
+      <td><bdi>${escapeHtml(item.order_number || "—")}</bdi></td>
+      <td><bdi>${escapeHtml(item.did || "—")}</bdi></td>
+      <td>${escapeHtml(item.sheet)}</td>
+    </tr>`).join("");
+  target.closest(".lookup-scroll").scrollTop = 0;
+  target.querySelectorAll(".lookup-number").forEach((button, index) => {
+    button.onclick = async () => {
+      try {
+        await copyTextToClipboard(rows[index].numbercgr);
+        showAppSuccess("המספר הועתק");
+      } catch {
+        showAppNotice("לא ניתן להעתיק את המספר", "error");
+      }
+    };
+  });
+  const prev = document.getElementById("smsLookupPrev");
+  const next = document.getElementById("smsLookupNext");
+  prev.disabled = page === 0;
+  next.disabled = start + rows.length >= lookupRecords.length;
+  prev.onclick = () => renderLookupPage(page - 1);
+  next.onclick = () => renderLookupPage(page + 1);
+  document.getElementById("smsLookupCount").textContent =
+    `מציג ${start + 1}–${start + rows.length} מתוך ${lookupRecords.length} הקמות`;
+}
+
+async function lookupSmsDomain(all = false){
   const input = document.getElementById("smsDomainLookupInput");
   const result = document.getElementById("smsDomainLookupResult");
-  const domain = (input?.value || "").trim();
-
-  if(!domain){
-    result.innerHTML = "";
-    return;
-  }
-
-  result.innerHTML = "בודק...";
-
-  try{
-    const res = await fetch("/sms-domain-lookup", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({domain})
+  if(all) input.value = "";
+  const domain = input.value.trim();
+  if(!all && !domain) return;
+  closeSmsLookup();
+  const controller = new AbortController();
+  lookupController = controller;
+  document.getElementById("smsLookupClose").hidden = false;
+  result.textContent = "טוען הקמות…";
+  try {
+    const response = await fetch("/sms-domain-lookup", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({domain, all}), signal:controller.signal
     });
-    const data = await res.json();
-
-    if(!res.ok || !data.ok){
-      result.innerHTML = `<span class="lookup-missing">שגיאה בבדיקה</span>`;
+    const data = await response.json();
+    if(controller.signal.aborted) return;
+    if(!response.ok || !data.ok) throw new Error();
+    lookupRecords = data.items;
+    result.innerHTML = data.partial
+      ? '<span class="lookup-missing">חלק ממקורות המידע אינם זמינים. התוצאות חלקיות.</span>' : "";
+    if(!lookupRecords.length){
+      result.append("לא נמצאו הקמות תואמות");
       return;
     }
-
-    if(!data.found){
-      result.innerHTML = "";
-      return;
-    }
-
-    result.innerHTML = `
-      <span class="lookup-pill"><b>Domain:</b> ${escapeHtml(data.domain)}</span>
-      <span class="lookup-pill"><b>תאריך יצירה:</b> ${escapeHtml(data.date || "-")}</span>
-      <span class="lookup-pill"><b>DID:</b> ${escapeHtml(data.did || "-")}</span>
-    `;
-  }catch(e){
-    result.innerHTML = `<span class="lookup-missing">שגיאה בבדיקה: ${escapeHtml(e.message)}</span>`;
+    result.insertAdjacentHTML("beforeend", `
+      <div class="lookup-pager">
+        <strong id="smsLookupCount"></strong>
+        <span>מהחדש לישן</span>
+        <button class="btn-ghost" type="button" id="smsLookupPrev">הקודם</button>
+        <button class="btn-ghost" type="button" id="smsLookupNext">הבא</button>
+      </div>
+      <div class="lookup-scroll">
+        <table aria-label="הקמות SMS">
+          <thead><tr><th>Domain</th><th>NumberCGRT</th><th>תאריך ביצוע</th>
+          <th>לקוח</th><th>מספר הזמנה</th><th>DID/Name</th><th>מקור</th></tr></thead>
+          <tbody id="smsLookupRows"></tbody>
+        </table>
+      </div>`);
+    renderLookupPage(0);
+  } catch {
+    if(!controller.signal.aborted) result.textContent = "טעינת ההקמות נכשלה. נסו שוב.";
   }
 }
 
@@ -1252,6 +1306,7 @@ function formatSmsResponse(response){
 function formatSmsResultLine(result){
   const domain = (result.domain || "UNKNOWN").trim() || "UNKNOWN";
 
+  if(result.warning) return `⚠️ ${domain} — ${result.warning}`;
   if(result.forms_pending) return `⚠️ ${domain} — ${result.message}`;
   if(result.success){
     return `✅ ${domain} Created`;
@@ -1540,6 +1595,7 @@ async function runCreateSmsStep(selected = getSelectedSmsCustomers()){
   const customers = selected.map(x => ({
     source: x.source, order_id: x.order_id, feature_key: x.feature_key,
     sheet_row: x.sheet_row, draft_key: x.draft_key, original_text: x.original_text,
+    name: x.name, order_number: x.order_number,
     domain: (x.domain || "").trim(),
     did: (x.did || "").trim(),
     numbercgr: (x.numbercgr || "").trim(),

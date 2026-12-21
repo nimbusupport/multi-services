@@ -26,6 +26,11 @@ class CreateSmsTests(unittest.TestCase):
     def setUp(self):
         sms_app.app.config["TESTING"] = True
         self.client = sms_app.app.test_client()
+        with self.client.session_transaction() as session:
+            session.update(logged_in=True, access_level="read_write")
+        db = patch.object(sms_app, "_supabase_request")
+        self.db = db.start()
+        self.addCleanup(db.stop)
         self.original_sms_url = sms_app.SMS_URL
         self.original_sms_token = sms_app.SMS_TOKEN
         sms_app.SMS_URL = "https://cloud.voipappz.io:9443/api/schemas"
@@ -66,6 +71,7 @@ class CreateSmsTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()
         self.assertFalse(payload["results"][0]["success"])
+        self.db.assert_not_called()
         self.assertIn("VOIPAPPZ", payload["results"][0]["message"])
         self.assertEqual(post.call_args.args[0], "https://cloud.voipappz.io/api/schemas")
 
@@ -102,6 +108,10 @@ class CreateSmsTests(unittest.TestCase):
         self.assertTrue(payload["results"][0]["success"])
         self.assertEqual(payload["results"][0]["response"], "Created")
         self.assertEqual(payload["results"][0]["message"], "Created")
+        self.assertEqual(self.db.call_args.args, ("POST", "sms_allocations"))
+        saved = self.db.call_args.kwargs["json_body"]
+        self.assertEqual((saved["domain"], saved["numbercgr"], saved["source"]), ("6101", "0777315857", "manual"))
+        self.assertNotIn("text", saved)
 
         self.assertEqual(
             post.call_args.kwargs["headers"],

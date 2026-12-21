@@ -73,4 +73,20 @@ alter table public.nimbus_360_sms_drafts enable row level security;
 revoke all on public.nimbus_360_sms_drafts from public, anon, authenticated;
 grant select, insert, delete on public.nimbus_360_sms_drafts to service_role;
 
+-- Confirmed legacy and manual SMS allocations. Nimbus uses nimbus_360_feature_status.
+create table if not exists public.sms_allocations (
+    domain text not null check (btrim(domain) <> ''),
+    numbercgr text not null check (btrim(numbercgr) <> ''),
+    confirmed_at timestamptz not null default now(),
+    source text not null check (source in ('sheet', 'manual')),
+    customer_name text,
+    order_number text,
+    did text,
+    primary key (domain, numbercgr)
+);
+alter table public.sms_allocations enable row level security;
+revoke all on public.sms_allocations from public, anon, authenticated;
+grant select, insert, update on public.sms_allocations to service_role;
+create index if not exists sms_allocations_recent on public.sms_allocations (confirmed_at desc);
+
 commit;
