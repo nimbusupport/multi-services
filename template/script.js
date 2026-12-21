@@ -175,7 +175,17 @@ function setSearch(val){
 }
 
 function normalizeDidValue(value){
-  return String(value ?? "").replace(/\D/g, "");
+  const raw = String(value ?? "").trim();
+  if(!/^\+?[0-9()\s.-]+$/.test(raw)) return "";
+  return raw.replace(/\D/g, "").replace(/^972(?=\d{8,9}$)/, "0");
+}
+
+function rememberCreatedDids(customers, results){
+  customers.forEach((customer, i) => {
+    const did = normalizeDidValue(customer.did);
+    if(did && results[i]?.success) inforuSentNumbers.add(did);
+  });
+  refreshAllInforuSentFlags();
 }
 
 function setInforuSentNumbers(numbers){
@@ -581,19 +591,17 @@ function getNumericDidValues(selected){
     .filter(Boolean);
 }
 
+function smsTemplate(value){
+  return String(value ?? "").replace(/[\s\u200b\ufeff]+$/u, "");
+}
+
 function normalizeSmsCustomerInput(customer){
   return {
     domain: (customer?.domain || "").trim(),
     did: String(customer?.did || "").trim(),
     numbercgr: normalizePhoneWithZero(customer?.numbercgr || ""),
-    text: customer?.text || ""
+    text: smsTemplate(customer?.text)
   };
-}
-
-function getNumericDidValuesFromCustomers(customers){
-  return customers
-    .map(customer => normalizeDidValue(customer.did))
-    .filter(Boolean);
 }
 
 function normalizePhoneWithZero(value){
@@ -602,6 +610,78 @@ function normalizePhoneWithZero(value){
     return "";
   }
   return digits.startsWith("0") ? digits : `0${digits}`;
+}
+
+function buildStartCreateNoticeHtml(selected){
+  const headlineHtml = selected.map(item => {
+    const domain = (item.domain || "-").trim() || "-";
+    const numberCgr = (item.numbercgr || "-").trim() || "-";
+    return `<div class="start-create-headline-line">${escapeHtml(`Create Ring Group 410 in Domain ${domain} Add NumberCGRT ${numberCgr}`)}</div>`;
+  }).join("");
+
+  const customersHtml = selected.map(item => {
+    const domain = (item.domain || "-").trim() || "-";
+    const numberCgr = (item.numbercgr || "-").trim() || "-";
+    return `
+      <div class="start-create-customer-row">
+        <div class="start-create-customer-main">
+          <div class="start-create-customer-domain">Domain: ${escapeHtml(domain)}</div>
+          <div class="start-create-customer-number">NumberCGRT: ${escapeHtml(numberCgr)}</div>
+        </div>
+        <button class="app-notice-action app-notice-inline-copy" type="button" data-copy-value="${escapeHtml(numberCgr)}">Copy</button>
+      </div>
+    `;
+  }).join("");
+
+  return `
+    <div class="start-create-summary">
+      <div class="start-create-headline">${headlineHtml}</div>
+      <div class="start-create-customer-list">${customersHtml}</div>
+    </div>
+  `;
+}
+
+function showRingGroupNotice(selected){
+  if(!selected.length) return;
+  const message = buildCustomerFlowHeader(selected);
+  const numberCgrValues = selected.map(item => item.numbercgr).filter(Boolean);
+  const actions = [];
+
+  if(numberCgrValues.length){
+    actions.push({
+      label: "Copy NumberCGRT",
+      onClick: async () => {
+        await copyTextToClipboard(numberCgrValues.join("\n"));
+        showAppSuccess("NumberCGRT copied");
+      }
+    });
+  }
+
+  actions.push({
+    label: "Close",
+    onClick: (notice) => {
+      notice?.remove();
+    }
+  });
+
+  showAppNotice(message, "success", {
+    timeout: false,
+    actions,
+    title: "Create Ring Group 410",
+    messageHtml: buildStartCreateNoticeHtml(selected),
+    onRender: (notice) => {
+      notice.querySelectorAll("[data-copy-value]").forEach(button => {
+        button.addEventListener("click", async () => {
+          const value = button.getAttribute("data-copy-value") || "";
+          if(!value){
+            return;
+          }
+          await copyTextToClipboard(value);
+          showAppSuccess("NumberCGRT copied");
+        });
+      });
+    }
+  });
 }
 
 async function copyTextToClipboard(text){
@@ -984,64 +1064,6 @@ async function fireberryFillAll(){
    INFORU MAIL
 ================================ */
 
-async function sendInforuMail(){
-
-    const selected = loadedData.filter(x => x.checked);
-  
-    if(selected.length === 0){
-      alert("לא נבחרו לקוחות");
-      return;
-    }
-  
-    let dids = selected
-      .map(x => (x.did || "").trim())
-      .filter(x => x !== "");
-  
-    if(dids.length === 0){
-      alert("יש לייבא DID מ-Fireberry לפני שליחה");
-      return;
-    }
-  
-    // remove duplicates
-    dids = [...new Set(dids)];
-  
-    try{
-  
-      const res = await fetch("/send-inforu-mail",{
-        method:"POST",
-        headers:{ "Content-Type":"application/json" },
-        body:JSON.stringify({dids})
-      });
-      const json = await readJsonResponse(res);
-  
-      if(!json.ok){
-        showAppNotice(json.message || "Failed to send Inforu mail.", "error");
-        return;
-      }
-
-      const sentNumbers = Array.isArray(json.numbers) ? json.numbers : [];
-      sentNumbers.forEach(number => inforuSentNumbers.add(normalizeDidValue(number)));
-      refreshAllInforuSentFlags();
-      inforuLogEntries = [];
-  
-      renderTable();
-
-      if(document.getElementById("inforuLogCard")?.style.display !== "none"){
-        await openInforuLog(true);
-      }
-
-      showAppSuccess("Mail sent to inforu");
-  
-    }catch(e){
-      showAppNotice(formatErrorMessage(e), "error");
-    }
-  
-  }
-
-/* ================================
-   OPEN INFORU LOG
-================================ */
-
 function getFilteredInforuLogEntries(){
   if(!inforuLogSearchQuery){
     return inforuLogEntries;
@@ -1113,7 +1135,7 @@ async function hydrateInforuLogData(forceRefresh = false){
   }
 
   inforuLogEntries = Array.isArray(json.entries) ? json.entries : [];
-  setInforuSentNumbers(json.sent_numbers || []);
+  setInforuSentNumbers([...inforuSentNumbers, ...(json.sent_numbers || [])]);
   refreshAllInforuSentFlags();
   renderTable();
 }
@@ -1182,53 +1204,6 @@ function formatSmsResultLine(result){
 
   return `❌ ${domain} Failed: ${message}`;
 }
-
-async function createSMS(){
-
-    const selected = loadedData.filter(x => x.checked);
-  
-    if(selected.length === 0){
-      alert("לא נבחרו לקוחות");
-      return;
-    }
-  
-    const customers = selected.map(x => ({
-      domain: (x.domain || "").trim(),
-      did: (x.did || "").trim(),
-      numbercgr: (x.numbercgr || "").trim(),
-      text: x.text || ""
-    }));
-  
-    try{
-  
-      const res = await fetch("/create-sms",{
-        method:"POST",
-        headers:{
-          "Content-Type":"application/json"
-        },
-        body:JSON.stringify({customers})
-      });
-  
-      const json = await readJsonResponse(res);
-  
-      if(!json.ok){
-        alert("API Error");
-        return;
-      }
-  
-      const lines = (json.results || []).map(formatSmsResultLine).filter(Boolean);
-
-      if(lines.length){
-        showAppSuccess(lines.join("\n"));
-      }
-  
-    }catch(e){
-  
-      alert("Connection error: " + formatErrorMessage(e));
-  
-    }
-  
-  }
 
 async function runMarkDoneStepForCustomers(customers, options = {}){
   const selected = Array.isArray(customers) ? customers.filter(Boolean) : [];
@@ -1330,7 +1305,7 @@ async function runInforuMailStep(selected = getSelectedSmsCustomers()){
     }
 
     const sentNumbers = Array.isArray(json.numbers) ? json.numbers : [];
-    sentNumbers.forEach(number => inforuSentNumbers.add(normalizeDidValue(number)));
+    newDids.forEach(number => inforuSentNumbers.add(number));
     refreshAllInforuSentFlags();
     inforuLogEntries = [];
 
@@ -1340,7 +1315,10 @@ async function runInforuMailStep(selected = getSelectedSmsCustomers()){
       await openInforuLog(true);
     }
 
-    const added = Number(json.added || sentNumbers.length || newDids.length);
+    if(json.added === 0){
+      return {ok:true, skipped:true, message:"Inforu Mail skipped: DID already logged"};
+    }
+    const added = Number(json.added ?? sentNumbers.length);
     const messageParts = [`Mail sent to Inforu (${added})`];
     if(skippedDidCount > 0){
       messageParts.push(`Skipped non-numeric DID: ${skippedDidCount}`);
@@ -1363,90 +1341,13 @@ async function runInforuMailStep(selected = getSelectedSmsCustomers()){
   }
 }
 
-async function runInforuMailStepForCustomers(customers){
-  const normalizedCustomers = (Array.isArray(customers) ? customers : []).map(normalizeSmsCustomerInput);
-
-  if(normalizedCustomers.length === 0){
-    return { ok: false, message: "לא הוזנו נתונים ליצירה ידנית" };
-  }
-
-  let dids = getNumericDidValuesFromCustomers(normalizedCustomers);
-
-  if(dids.length === 0){
-    return {
-      ok: true,
-      skipped: true,
-      message: "Inforu Mail skipped: no numeric DID"
-    };
-  }
-
-  dids = [...new Set(dids)];
-  const skippedDidCount = normalizedCustomers.length - dids.length;
-  const newDids = dids.filter(did => !inforuSentNumbers.has(did));
-
-  if(newDids.length === 0){
-    return {
-      ok: true,
-      skipped: true,
-      message: "Inforu Mail skipped: DID already logged"
-    };
-  }
-
-  try{
-    const res = await fetch("/send-inforu-mail", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dids: newDids })
-    });
-    const json = await readJsonResponse(res);
-
-    if(!res.ok || !json.ok){
-      return {
-        ok: false,
-        message: json.message || "Failed to send Inforu mail."
-      };
-    }
-
-    const sentNumbers = Array.isArray(json.numbers) ? json.numbers : [];
-    sentNumbers.forEach(number => inforuSentNumbers.add(normalizeDidValue(number)));
-    refreshAllInforuSentFlags();
-    inforuLogEntries = [];
-
-    renderTable();
-
-    if(document.getElementById("inforuLogCard")?.style.display !== "none"){
-      await openInforuLog(true);
-    }
-
-    const added = Number(json.added || sentNumbers.length || newDids.length);
-    const messageParts = [`Mail sent to Inforu (${added})`];
-    if(skippedDidCount > 0){
-      messageParts.push(`Skipped non-numeric DID: ${skippedDidCount}`);
-    }
-    if(newDids.length !== dids.length){
-      messageParts.push(`Skipped already logged DID: ${dids.length - newDids.length}`);
-    }
-
-    return {
-      ok: true,
-      message: messageParts.join("\n"),
-      numbers: sentNumbers
-    };
-  }catch(e){
-    return {
-      ok: false,
-      message: formatErrorMessage(e)
-    };
-  }
-}
-
 async function runCreateSmsStep(selected = getSelectedSmsCustomers()){
 
   if(selected.length === 0){
     return { ok: false, message: "לא נבחרו לקוחות", lines: [] };
   }
 
-  if(selected.some(x => !x.text?.trim())){
+  if(selected.some(x => !smsTemplate(x.text))){
     return {ok:false, message:"יש למלא נוסח SMS לפני ההקמה", lines:[]};
   }
   const customers = selected.map(x => ({
@@ -1456,7 +1357,7 @@ async function runCreateSmsStep(selected = getSelectedSmsCustomers()){
     domain: (x.domain || "").trim(),
     did: (x.did || "").trim(),
     numbercgr: (x.numbercgr || "").trim(),
-    text: x.text || ""
+    text: smsTemplate(x.text)
   }));
 
   try{
@@ -1477,6 +1378,7 @@ async function runCreateSmsStep(selected = getSelectedSmsCustomers()){
     const results = Array.isArray(json.results) ? json.results : [];
     const lines = results.map(formatSmsResultLine).filter(Boolean);
     const allSuccessful = results.length === selected.length && results.every(result => result?.success);
+    rememberCreatedDids(selected, results);
     const created = selected.filter((item, i) => item.order_id && results[i]?.success);
     const completed = new Set(created.map(smsRowKey));
     loadedData = loadedData.filter(item => !completed.has(smsRowKey(item)));
@@ -1530,7 +1432,8 @@ async function runCreateSmsStepForCustomers(customers){
 
     const results = Array.isArray(json.results) ? json.results : [];
     const lines = results.map(formatSmsResultLine).filter(Boolean);
-    const allSuccessful = results.length > 0 && results.every(result => result?.success);
+    rememberCreatedDids(normalizedCustomers, results);
+    const allSuccessful = results.length === normalizedCustomers.length && results.every(result => result?.success);
 
     return {
       ok: allSuccessful,
@@ -1626,21 +1529,17 @@ let smsCreationRunning = false;
 async function createSMS(){
   if(smsCreationRunning || changingDraft) return;
   smsCreationRunning = true;
+  const selected = getSelectedSmsCustomers().map(item => ({...item}));
   let result;
   try{
-    result = await runCreateSmsStep();
+    result = await runCreateSmsStep(selected);
   }finally{
     smsCreationRunning = false;
     setCounts();
   }
-  if(result.ok){
-    if(result.lines.length){
-      showAppSuccess(result.lines.join("\n"));
-    }
-    return;
-  }
-
-  showAppNotice(result.message, "error");
+  showRingGroupNotice(selected.filter((item, i) => result.results?.[i]?.success));
+  if(!result.ok) showAppNotice(result.message, "error");
+  else if(result.results.some(item => item.warning)) showAppNotice(result.lines.join("\n"), "error");
 }
 
 async function startCreateFlow(){
@@ -1662,7 +1561,7 @@ async function runSelectedSmsFlow(){
     return;
   }
 
-  if(selected.some(x => !x.text?.trim())){
+  if(selected.some(x => !smsTemplate(x.text))){
     showAppNotice("יש למלא נוסח SMS לפני ההקמה", "error");
     return;
   }
@@ -1678,8 +1577,8 @@ async function runSelectedSmsFlow(){
   }
 
   const createResult = await runCreateSmsStep(selected);
-  const confirmed = createResult.ok ? selected :
-    selected.filter((item, i) => item.order_id && createResult.results?.[i]?.success);
+  const created = selected.filter((item, i) => createResult.results?.[i]?.success);
+  const confirmed = createResult.ok ? created : created.filter(item => item.order_id);
   const errors = createResult.ok
     ? createResult.results.filter(result => result.warning).map(formatSmsResultLine)
     : [createResult.message];
@@ -1687,6 +1586,7 @@ async function runSelectedSmsFlow(){
     const done = await runMarkDoneStepForCustomers(confirmed);
     if(!done.ok) errors.push(done.message);
   }
+  showRingGroupNotice(created);
   if(errors.length) showAppNotice(errors.join("\n"), "error");
 }
 
@@ -1716,10 +1616,14 @@ async function startManualCreateFlow(){
     return;
   }
 
+  if(!customer.text){
+    showAppNotice("יש למלא נוסח SMS לפני ההקמה", "error");
+    return;
+  }
   const customers = [customer];
   const stepResults = [];
 
-  const inforuResult = await runInforuMailStepForCustomers(customers);
+  const inforuResult = await runInforuMailStep(customers);
   stepResults.push(`1. Inforu Mail\n${inforuResult.message}`);
   if(!inforuResult.ok){
     showCustomerFlowNotice(
@@ -1747,12 +1651,10 @@ async function startManualCreateFlow(){
   const reserveResult = await reserveNumberCgrStepForCustomers(customers);
   stepResults.push(`3. חיפ_סמס\n${reserveResult.message}`);
 
-  showCustomerFlowNotice(
-    buildCustomerFlowNoticeMessage(customer, stepResults),
-    reserveResult.ok ? "success" : "error",
-    customers,
-    { title: buildCustomerNoticeTitle(customer) }
-  );
+  showRingGroupNotice(customers);
+  if(!reserveResult.ok || createResult.results.some(item => item.warning)){
+    showAppNotice(stepResults.join("\n"), "error");
+  }
 
   if(createResult.ok && reserveResult.ok){
     clearManualCustomerInput();

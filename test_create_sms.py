@@ -40,6 +40,13 @@ class CreateSmsTests(unittest.TestCase):
         sms_app.SMS_URL = self.original_sms_url
         sms_app.SMS_TOKEN = self.original_sms_token
 
+    @patch("app.requests.post")
+    def test_blank_manual_message_is_not_sent(self, post):
+        customer = dict(domain="6101", numbercgr="0777315857", did="0747041404", text=" \t\u200b ")
+        result = self.client.post("/create-sms", json={"customers": [customer]}).get_json()
+        self.assertFalse(result["results"][0]["success"])
+        post.assert_not_called()
+
     def test_normalizes_old_voipappz_ports(self):
         self.assertEqual(
             sms_app.normalize_voipappz_sms_url("https://cloud.voipappz.io:9443/api/schemas"),
@@ -62,7 +69,7 @@ class CreateSmsTests(unittest.TestCase):
                         "domain": "6101",
                         "did": "0747041404",
                         "numbercgr": "0777315857",
-                        "text": "hello",
+                        "text": "hello \t\n\u00a0\u200b",
                     }
                 ]
             },
@@ -97,7 +104,7 @@ class CreateSmsTests(unittest.TestCase):
                         "domain": "6101",
                         "did": "0747041404",
                         "numbercgr": "0777315857",
-                        "text": "hello",
+                        "text": "hello \t\n\u00a0\u200b",
                     }
                 ]
             },
@@ -111,6 +118,7 @@ class CreateSmsTests(unittest.TestCase):
         self.assertEqual(self.db.call_args.args, ("POST", "sms_allocations"))
         saved = self.db.call_args.kwargs["json_body"]
         self.assertEqual((saved["domain"], saved["numbercgr"], saved["source"]), ("6101", "0777315857", "manual"))
+        self.assertEqual(saved["did"], "0747041404")
         self.assertNotIn("text", saved)
 
         self.assertEqual(
@@ -144,7 +152,7 @@ class CreateSmsTests(unittest.TestCase):
                         "domain": "6101",
                         "did": "0747041404",
                         "numbercgr": "0777315857",
-                        "text": "hello",
+                        "text": "hello \t\n\u00a0\u200b",
                     }
                 ]
             },

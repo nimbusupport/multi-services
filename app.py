@@ -2848,7 +2848,13 @@ _INFORU_LOG_TABLE_CACHE = None
 
 
 def normalize_did_value(value):
-    return re.sub(r"\D", "", str(value or ""))
+    raw = str(value or "").strip()
+    if not re.fullmatch(r"\+?[0-9()\s.-]+", raw):
+        return ""
+    digits = re.sub(r"\D", "", raw)
+    if digits.startswith("972") and len(digits) in (11, 12):
+        return "0" + digits[3:]
+    return digits
 
 
 def supabase_inforu_log_enabled():
@@ -2984,18 +2990,19 @@ def load_supabase_inforu_log_entries():
         return []
 
     table_name = resolve_inforu_log_table_name()
-    rows = _supabase_request(
-        "GET",
-        table_name,
-        params={
+    rows = []
+    while True:
+        page = _supabase_request("GET", table_name, params={
             "select": f"{INFORU_LOG_DID_COLUMN},{INFORU_LOG_SENT_AT_COLUMN}",
-            "order": f"{INFORU_LOG_SENT_AT_COLUMN}.desc",
-            "limit": "5000",
-        },
-    ).json()
+            "order": f"{INFORU_LOG_SENT_AT_COLUMN}.desc,{INFORU_LOG_DID_COLUMN}",
+            "limit": 500, "offset": len(rows),
+        }).json()
+        rows.extend(page)
+        if len(page) < 500:
+            break
 
     entries = []
-    for row in rows if isinstance(rows, list) else []:
+    for row in rows:
         did = normalize_did_value(row.get(INFORU_LOG_DID_COLUMN))
         if not did:
             continue
@@ -3062,7 +3069,10 @@ def collect_inforu_log_entries():
 
 def inforu_sent_numbers():
     entries, _ = collect_inforu_log_entries()
-    return {entry["did"] for entry in entries if entry.get("did")}
+    numbers = {entry["did"] for entry in entries if entry.get("did")}
+    if supabase_ticketing_enabled():
+        numbers.update(filter(None, map(normalize_did_value, sms_lookup.confirmed_dids(_supabase_request))))
+    return numbers
 
 
 def append_local_inforu_log_entries(entries):
@@ -10959,7 +10969,7 @@ def send_inforu_mail():
     payload = request.get_json(silent=True) or {}
     dids = payload.get("dids", [])
     # normalize numbers
-    dids = [normalize_did_value(d) for d in dids]
+    dids = list(filter(None, map(normalize_did_value, dids)))
 
     if not dids:
         return jsonify({"ok": False, "message": "No DID provided"}), 400
@@ -10967,13 +10977,16 @@ def send_inforu_mail():
     # remove duplicates
     dids = list(dict.fromkeys(dids))
 
-    existing_numbers = inforu_sent_numbers()
+    try:
+        existing_numbers = inforu_sent_numbers()
+    except (RuntimeError, requests.RequestException):
+        return api_error("בדיקת רשימת ה־DID נכשלה. לא נשלח מייל ל־Inforu.", 502, "did_lookup_failed")
 
     # filter only new numbers
     new_dids = [d for d in dids if d not in existing_numbers]
 
     if not new_dids:
-        return jsonify({"ok": False, "message": "All numbers already logged"}), 400
+        return jsonify({"ok": True, "added": 0, "numbers": [], "skipped": dids})
 
     numbers_str = " , ".join(new_dids)
 
@@ -11329,6 +11342,7 @@ def create_sms():
         did = (c.get("did") or "").strip()
         number = (c.get("numbercgr") or "").strip()
         template = (c.get("text") or "").strip()
+        template = re.sub(r"[\s\u200b\ufeff]+$", "", template)
 
         if c.get("draft_key") in hidden:
             results.append({"domain": domain, "success": False, "message": "ההזמנה בטיוטה. יש להחזיר אותה לממתינים"})
@@ -11338,7 +11352,7 @@ def create_sms():
             results.append({"domain": domain, "success": False, "message": "יש למלא NumberCGRT"})
             continue
 
-        if not template and (c.get("order_id") or c.get("sheet_row")):
+        if not template:
             results.append({"domain": domain, "success": False, "message": "יש למלא נוסח SMS"})
             continue
 

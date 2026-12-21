@@ -19,6 +19,23 @@ def save_confirmation(request, customer, domain, number, did):
     })
 
 
+def confirmed_dids(request):
+    """Only provisioned numbers count. Status-only completions have no NumberCGRT."""
+    for table, order in ((nimbus_features.STATUS, "order_id,feature_key"),
+                         (ALLOCATIONS, "domain,numbercgr")):
+        offset = 0
+        while True:
+            rows = request("GET", table, params={
+                "select": "did", "did": "not.is.null", "numbercgr": "not.is.null",
+                "order": order, "limit": 500, "offset": offset,
+            }).json()
+            for row in rows:
+                yield row["did"]
+            if len(rows) < 500:
+                break
+            offset += len(rows)
+
+
 def saved_rows(request, table):
     offset = 0
     nimbus = table == nimbus_features.STATUS

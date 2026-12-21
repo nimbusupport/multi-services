@@ -583,6 +583,10 @@ class SmsStatusDoneTests(unittest.TestCase):
         inserted_rows = []
 
         def fake_supabase_request(method, path, *, params=None, json_body=None, prefer=None):
+            if path in ("sms_allocations", "nimbus_360_feature_status"):
+                self.assertEqual(method, "GET")
+                self.assertEqual(params["numbercgr"], "not.is.null")
+                return FakeJsonResponse([{"did": "03-5555555" if path == "sms_allocations" else "0771234567"}])
             self.assertEqual(path, "inforu_logs")
             if method == "GET":
                 return FakeJsonResponse([])
@@ -595,7 +599,13 @@ class SmsStatusDoneTests(unittest.TestCase):
         self.app_module.requests.post = lambda *args, **kwargs: FakeWebhookResponse()
 
         self.login()
-        response = self.client.post("/send-inforu-mail", json={"dids": ["03-1234567"]})
+        existing = ["+97235555555", "077-1234567"]
+        self.assertEqual(self.app_module.inforu_sent_numbers(), {"035555555", "0771234567"})
+        response = self.client.post("/send-inforu-mail", json={"dids": existing})
+        self.assertTrue(response.get_json()["ok"])
+        self.assertEqual(response.get_json()["added"], 0)
+        self.assertEqual(inserted_rows, [])
+        response = self.client.post("/send-inforu-mail", json={"dids": [*existing, "03-1234567", "name123"]})
 
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()
