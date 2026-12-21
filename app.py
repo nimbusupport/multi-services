@@ -8182,7 +8182,7 @@ def nimbus_360_customer(order_number):
     ), status, headers
 
 
-@app.get("/nimbus-360-central/customer/<order_number>/recordings")
+@app.route("/nimbus-360-central/customer/<order_number>/recordings", methods=["GET", "POST"])
 @app.get("/nimbus-360-central/customer/<order_number>/recordings/<file_id>")
 def nimbus_customer_recordings(order_number, file_id=None):
     if not session.get("logged_in"):
@@ -8204,13 +8204,39 @@ def nimbus_customer_recordings(order_number, file_id=None):
                 return api_error("ההקלטה לא נמצאה בהזמנה", 404, "recording_not_found")
             return nimbus_recordings.audio_response(files, item, request, download=request.args.get("download") == "1")
 
+        selected = None
+        if request.method == "POST":
+            payload = request.get_json(silent=True)
+            key = payload.get("feature_key") if isinstance(payload, dict) else None
+            selected = next((item for item in card["features"]
+                             if key and item.get("feature_key") == key
+                             and nimbus_forms.sku_key(item) in nimbus_features.SERVICES["recording"]), None)
+            if not selected or not card.get("order_id"):
+                return api_error("פריט ההקלטה אינו קיים בהזמנה", 409, "stale_recording")
+
         recordings = []
+        found_done = False
         for item in nimbus_recordings.find(files, folders, order_number):
+            if DRIVE_DONE_FOLDER_ID in item["parents"]:
+                found_done = True
             recordings.append({
                 "name": item["name"],
                 "url": url_for("nimbus_customer_recordings", order_number=order_number, file_id=item["id"]),
             })
-        return jsonify({"ok": True, "recordings": recordings}), 200, {"Cache-Control": "private, no-store"}
+        completed = bool(selected and selected.get("completed"))
+        warning = None
+        if selected and found_done and not completed and current_user_can_write():
+            try:
+                nimbus_features.mark_service(_supabase_request, [{
+                    "order_id": card["order_id"], "feature_key": selected["feature_key"],
+                }])
+                completed = True
+            except (RuntimeError, requests.RequestException) as exc:
+                app.logger.warning("Recording completion sync failed: %s", type(exc).__name__)
+                warning = "ההקלטה נמצאה בתיקיית Done, אך הסטטוס לא נשמר. נסו לפתוח את הנגן שוב."
+        return jsonify({"ok": True, "recordings": recordings, "completed": completed, "warning": warning}), 200, {
+            "Cache-Control": "private, no-store"
+        }
     except Exception as exc:
         app.logger.warning("Customer recording lookup failed: %s", type(exc).__name__)
         return api_error("לא ניתן לטעון את ההקלטות כרגע", 502, "recording_unavailable")

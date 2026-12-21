@@ -11,8 +11,13 @@ class CustomerRecordingTests(unittest.TestCase):
         drive = patch.object(application, "get_drive_service")
         drive.start().return_value.files.return_value = self.files
         self.addCleanup(drive.stop)
-        card = patch.object(application, "get_nimbus_customer_card",
-                            return_value={"features": [{"sku": "HOT-000568"}]})
+        self.key = "HOT-000568:1"
+        card = patch.object(application, "get_nimbus_customer_card", return_value={
+            "order_id": "example-order",
+            "features": [{"sku": "HOT-000568", "feature_key": self.key},
+                         {"sku": "HOT-000484", "feature_key": "HOT-000484:1"},
+                         {"sku": "HOT-000513", "feature_key": "HOT-000513:1"}],
+        })
         self.card = card.start()
         self.addCleanup(card.stop)
         self.item = {"id": "sample_1", "name": "הקלטת פתיח - 09905.wav", "size": "10",
@@ -23,6 +28,44 @@ class CustomerRecordingTests(unittest.TestCase):
         with app.test_request_context(self.path + suffix, headers=headers):
             application.session["logged_in"] = logged_in
             return app.make_response(app.dispatch_request())
+
+    def open_player(self, items, key=None, read_only=False):
+        self.files.list.return_value.execute.return_value = {"files": items}
+        app = application.app
+        with app.test_request_context(self.path, method="POST", json={"feature_key": key or self.key}):
+            application.session.update(logged_in=True, access_level="read_only" if read_only else "read_write")
+            return app.make_response(app.dispatch_request())
+
+    @patch("app._supabase_request")
+    def test_done_folder_updates_only_clicked_feature_once(self, db):
+        waiting = {**self.item, "id": "waiting", "parents": [application.DRIVE_FOLDER_ID]}
+        result = self.open_player([waiting, self.item, {**self.item, "id": "second"}]).get_json()
+        self.assertTrue(result["completed"])
+        self.assertEqual(len(result["recordings"]), 3)
+        db.assert_called_once_with("POST", "nimbus_360_feature_status",
+                                   json_body=[{"order_id": "example-order", "feature_key": self.key}],
+                                   prefer="resolution=ignore-duplicates")
+        self.card.return_value["features"][0]["completed"] = True
+        self.assertTrue(self.open_player([self.item]).get_json()["completed"])
+        self.assertTrue(self.open_player([waiting]).get_json()["completed"])
+        db.assert_called_once()
+
+    @patch("app._supabase_request")
+    def test_waiting_and_unrelated_files_never_change_status(self, db):
+        waiting = {**self.item, "parents": [application.DRIVE_FOLDER_ID]}
+        unrelated = {**self.item, "id": "other", "name": "09906.wav"}
+        self.assertFalse(self.open_player([waiting, unrelated]).get_json()["completed"])
+        self.assertFalse(self.open_player([]).get_json()["completed"])
+        self.assertEqual(self.open_player([self.item], key="HOT-000513:1").status_code, 409)
+        self.assertFalse(self.open_player([self.item], read_only=True).get_json()["completed"])
+        db.assert_not_called()
+
+    @patch("app._supabase_request", side_effect=RuntimeError("unavailable"))
+    def test_failed_status_write_does_not_block_player(self, db):
+        result = self.open_player([self.item]).get_json()
+        self.assertFalse(result["completed"])
+        self.assertTrue(result["warning"])
+        self.assertEqual(len(result["recordings"]), 1)
 
     def test_both_folders_pagination_and_distinct_files(self):
         waiting = {**self.item, "name": "09905 - הקלטה.wav", "id": "waiting",

@@ -128,7 +128,7 @@
                     {% endfor %}
                   </dialog>
                 {% elif item.sku|upper in recording_skus %}
-                  <button type="button" class="copy-row" data-open-recordings aria-haspopup="dialog"
+                  <button type="button" class="copy-row" data-open-recordings="{{ item.feature_key|default('') }}" aria-haspopup="dialog"
                           aria-controls="recording-player" aria-label="השמעת הקלטות פתיח" title="השמעת הקלטות פתיח">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <path d="M3 9h4l5-5v16l-5-5H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/>
@@ -145,7 +145,7 @@
               </td>
               {% if show_features %}
               <td data-label="סטטוס">
-                <span class="status{% if item.completed %} is-active{% endif %}">{{ 'בוצע' if item.completed else 'ממתין' }}</span>
+                <span data-feature-status class="status{% if item.completed %} is-active{% endif %}">{{ 'בוצע' if item.completed else 'ממתין' }}</span>
               </td>
               <td class="card-item-action-cell">
                 <div class="card-item-actions">

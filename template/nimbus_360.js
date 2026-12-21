@@ -309,11 +309,23 @@
         status.textContent = "טוען הקלטות…";
         dialog.showModal();
         try {
-          const response = await fetch(dialog.dataset.url, { signal, cache: "no-store" });
+          const featureKey = button.dataset.openRecordings;
+          const options = { signal, cache: "no-store" };
+          if (featureKey) {
+            options.method = "POST";
+            options.headers = { "Content-Type": "application/json" };
+            options.body = JSON.stringify({ feature_key: featureKey });
+          }
+          const response = await fetch(dialog.dataset.url, options);
           if (!response.ok) throw new Error();
           const data = await response.json();
           if (signal.aborted) return;
-          status.textContent = data.recordings.length ? "" : "לא נמצאו הקלטות להזמנה זו";
+          if (data.completed) {
+            const badge = button.closest("tr").querySelector("[data-feature-status]");
+            badge.textContent = "בוצע";
+            badge.classList.add("is-active");
+          }
+          status.textContent = data.warning || (data.recordings.length ? "" : "לא נמצאו הקלטות להזמנה זו");
           data.recordings.forEach(addRecording);
         } catch {
           if (!signal.aborted) status.textContent = "לא ניתן לטעון את ההקלטות כרגע. נסו לפתוח את הנגן שוב.";

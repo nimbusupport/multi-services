@@ -55,7 +55,7 @@ def with_status(card, receipts):
         completed = (bool(item.get("sms_completed")) and pending.isdisjoint(keys)) or (
             bool(keys) and done.issuperset(keys)
         )
-        features.append({**item, "completed": completed})
+        features.append({**item, "feature_key": key, "completed": completed})
     return {**card, "features": features}
 
 

@@ -100,7 +100,8 @@ def find(request, query, *, single=False):
         if not rows:
             return None
         from services.nimbus_features import with_status
-        return with_status(with_customer_domain(rows[0]["card"], rows[0]), rows[0].get("receipts") or [])
+        card = with_status(with_customer_domain(rows[0]["card"], rows[0]), rows[0].get("receipts") or [])
+        return {**card, "order_id": rows[0]["order_id"]}
     return [summary(row, row["card"]) for row in rows]
 
 
