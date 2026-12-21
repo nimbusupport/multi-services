@@ -5,6 +5,7 @@ import csv
 import tempfile
 import base64
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import secrets
 import copy
 from werkzeug.utils import secure_filename
@@ -40,7 +41,7 @@ from googleapiclient.http import MediaIoBaseDownload
 from dotenv import load_dotenv
 from flask import session, redirect, url_for
 from services import nimbus_bot_sync, nimbus_features, nimbus_forms, nimbus_order_inbox, nimbus_recording_sync, nimbus_sms
-from services import nimbus_recordings
+from services import nimbus_recordings, nimbus_reports
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -254,11 +255,11 @@ FEATURE_STATUS_COUNTER_ORDER = [
 ]
 FEATURE_STATUS_PROJECT_MANAGER_ALIASES = {
     "בת אל כחלון": ["בת אל כחלון", "בתאל כחלון", "בת אל", "כחלון"],
-    "מעין כהן": ["מעין כהן", "מעין", "כהן"],
+    "מעין כהן": ["מעין כהן", "מעיין כהן", "מעין", "מעיין"],
     "נויה נריה": ["נויה נריה", "נויה", "נריה"],
     "סיון זגורי": ["סיון זגורי", "סיוון זגורי", "סיון", "סיוון", "זגורי"],
     "יזדי,אליהו": ["יזדי,אליהו", "יזדי אליהו", "אליהו יזדי", "יזדי", "אליהו"],
-    "אלי בקשי": ["אלי בקשי", "אלי", "בקשי"],
+    "אלי בקשי": ["אלי בקשי", "אלי בכשי", "אלי", "בקשי"],
     "אורן רוזנבלום": ["אורן רוזנבלום", "אורן", "רוזנבלום"],
 }
 
@@ -6553,6 +6554,7 @@ def reserve_cgr_numbers(customers):
 
     if updates:
         cgr_ws.batch_update(updates)
+        invalidate_feature_report_cache()
 
     missing_numbers = sorted(number for number in customer_by_number if number not in matched_numbers)
     return {
@@ -7100,10 +7102,36 @@ def count_done_recordings_by_month(start_month, end_month):
     return totals
 
 
-def count_sheet_feature_by_month(config, start_month, end_month, spreadsheet):
+def sms_report_completions(spreadsheet, receipts):
+    config = FEATURE_REPORT_SERVICES["sms"]
+    rows = spreadsheet.worksheet(config["sheet"]).get_all_values()[1:]
+    allocations = (
+        (index, row[CGR_COL_NUMBER - 1], row[CGR_COL_DOMAIN - 1],
+         parse_report_date(row[CGR_COL_DATE - 1], config["date_order"]))
+        for index, row in enumerate(rows, 2)
+        if len(row) >= CGR_COL_USED and report_checkbox_marked(row[CGR_COL_USED - 1])
+    )
+    return nimbus_reports.sms_completions(receipts, allocations)
+
+
+def sms_report_receipts():
+    if not supabase_ticketing_enabled() or "sms" not in FEATURE_REPORT_SERVICES:
+        return []
+    return list(nimbus_reports.receipts(_supabase_request, sms_only=True))
+
+
+def count_sheet_feature_by_month(config, start_month, end_month, spreadsheet, sms_receipts=None):
+    totals = {month_value: 0 for month_value in iter_month_values(start_month, end_month)}
+    if config.get("sheet") == CGR_SHEET_NAME:
+        if sms_receipts is None:
+            sms_receipts = sms_report_receipts()
+        for item in sms_report_completions(spreadsheet, sms_receipts):
+            month = item["date"].strftime("%Y-%m")
+            if month in totals:
+                totals[month] += 1
+        return totals
     ws = spreadsheet.worksheet(config["sheet"])
     rows = ws.get_all_values()[1:]
-    totals = {month_value: 0 for month_value in iter_month_values(start_month, end_month)}
 
     for row in rows:
         status_col = config["status_col"]
@@ -7134,6 +7162,9 @@ def get_feature_report_counts(month_value, use_cache=True, allow_stale_on_error=
     cache_key = str(month_value or "").strip()
     try:
         selected_month = datetime.strptime(month_value, "%Y-%m")
+        sms_receipts = sms_report_receipts()
+        if sms_receipts:
+            cache_key = (cache_key, hash(json.dumps(sms_receipts, sort_keys=True)))
         if use_cache:
             cached_report = keyed_cache_get(FEATURE_REPORT_COUNTS_CACHE, cache_key)
             if cached_report is not None:
@@ -7158,30 +7189,9 @@ def get_feature_report_counts(month_value, use_cache=True, allow_stale_on_error=
                 })
                 continue
 
-            ws = spreadsheet.worksheet(config["sheet"])
-            rows = ws.get_all_values()[1:]
-            count = 0
-
-            for row in rows:
-                status_col = config["status_col"]
-                date_col = config["date_col"]
-                status = row[status_col - 1].strip() if len(row) >= status_col else ""
-                date_value = row[date_col - 1].strip() if len(row) >= date_col else ""
-
-                if config.get("checkbox"):
-                    is_done = report_checkbox_marked(status)
-                else:
-                    is_done = status == config["status_value"]
-
-                if not is_done:
-                    continue
-
-                done_date = parse_report_date(date_value, config.get("date_order", "mdy"))
-                if not done_date:
-                    continue
-
-                if done_date.year == selected_month.year and done_date.month == selected_month.month:
-                    count += 1
+            count = count_sheet_feature_by_month(
+                config, selected_month, selected_month, spreadsheet, sms_receipts
+            )[selected_month.strftime("%Y-%m")]
 
             reports.append({
                 "key": service_key,
@@ -7224,6 +7234,9 @@ def get_feature_report_monthly_totals(start_month_value, end_month_value, use_ca
         if start_month > end_month:
             raise ValueError("Start month must be before end month")
 
+        sms_receipts = sms_report_receipts()
+        if sms_receipts:
+            cache_key = (cache_key, hash(json.dumps(sms_receipts, sort_keys=True)))
         if use_cache:
             cached_totals = keyed_cache_get(FEATURE_REPORT_MONTHLY_TOTALS_CACHE, cache_key)
             if cached_totals is not None:
@@ -7240,7 +7253,7 @@ def get_feature_report_monthly_totals(start_month_value, end_month_value, use_ca
             if config.get("source") == "drive_done":
                 service_totals = count_done_recordings_by_month(start_month, end_month)
             else:
-                service_totals = count_sheet_feature_by_month(config, start_month, end_month, spreadsheet)
+                service_totals = count_sheet_feature_by_month(config, start_month, end_month, spreadsheet, sms_receipts)
 
             for month_value, count in service_totals.items():
                 monthly_totals[month_value] += count
@@ -7294,10 +7307,10 @@ def normalize_feature_status_customer_id(value):
 
 
 def normalize_feature_status_order_id(value):
-    digits_only_value = re.sub(r"\D", "", str(value or ""))
-    if not digits_only_value:
-        return ""
-    return digits_only_value.lstrip("0") or digits_only_value
+    key = nimbus_recording_sync.order_key(value)
+    if key:
+        return key
+    return re.sub(r"\D", "", str(value or "")).lstrip("0")
 
 
 def normalize_feature_status_text(value):
@@ -7316,29 +7329,17 @@ def normalize_feature_status_lookup_text(value):
 
 
 def canonicalize_feature_status_project_manager(value):
-    raw_text = normalize_feature_status_text(value)
-    if not raw_text:
+    name = normalize_feature_status_text(value)
+    name = re.sub(r"\s*[-–:]?\s*(?:לא פעיל(?:ה)?|[\d -]{8,})$", "", name).strip()
+    if not name or "@" in name or not re.search(r"[a-zA-Zא-ת]", name) or name.casefold() in {
+        "מנהל פרויקט", "מנהל פרוייקט", "project manager",
+    }:
         return ""
-    lookup_text = normalize_feature_status_lookup_text(raw_text)
-    compact_lookup = lookup_text.replace(" ", "")
-    for canonical_name in FEATURE_STATUS_PROJECT_MANAGERS_ORDER:
-        canonical_lookup = normalize_feature_status_lookup_text(canonical_name)
-        canonical_tokens = [token for token in re.split(r"[\s,]+", canonical_lookup) if token]
-        if canonical_lookup and canonical_lookup in lookup_text:
-            return canonical_name
-        if canonical_tokens and all(token in lookup_text for token in canonical_tokens):
-            return canonical_name
-        if canonical_tokens and all(token in compact_lookup for token in [token.replace(" ", "") for token in canonical_tokens]):
-            return canonical_name
-    for canonical_name, aliases in FEATURE_STATUS_PROJECT_MANAGER_ALIASES.items():
-        for alias in aliases:
-            alias_lookup = normalize_feature_status_lookup_text(alias)
-            alias_tokens = [token for token in re.split(r"[\s,]+", alias_lookup) if token]
-            if alias_lookup and alias_lookup in lookup_text:
-                return canonical_name
-            if alias_tokens and all(token in lookup_text for token in alias_tokens):
-                return canonical_name
-    return raw_text
+    # Only whole aliases match. A shared first name or surname is not an identity.
+    for canonical, aliases in FEATURE_STATUS_PROJECT_MANAGER_ALIASES.items():
+        if name == canonical or name in aliases:
+            return canonical
+    return name
 
 
 def canonicalize_feature_status_label(value):
@@ -7346,7 +7347,7 @@ def canonicalize_feature_status_label(value):
     if not raw_text:
         return "לא הוגדר"
     lookup_text = normalize_feature_status_lookup_text(raw_text)
-    if "בוצע" in lookup_text:
+    if "בוצע" in lookup_text and "לא בוצע" not in lookup_text:
         return "בוצע"
     if "טעות" in lookup_text and "מספר" in lookup_text:
         return "טעות במספר"
@@ -7410,11 +7411,17 @@ def feature_status_entry_matches(entry, query_text="", query_type="all", status_
         return True
 
     if query_type == "customer_id":
-        return normalize_feature_status_customer_id(entry.get("customer_id")) == normalize_feature_status_customer_id(normalized_query)
+        key = normalize_feature_status_customer_id(normalized_query)
+        return bool(key) and normalize_feature_status_customer_id(entry.get("customer_id")) == key
     if query_type == "order_id":
-        return normalize_feature_status_order_id(entry.get("order_id")) == normalize_feature_status_order_id(normalized_query)
+        number = str(entry.get("order_id") or "").upper()
+        if nimbus_forms.ORDER_NUMBER.fullmatch(normalized_query.upper()) and nimbus_forms.ORDER_NUMBER.fullmatch(number):
+            return number == normalized_query.upper()
+        key = normalize_feature_status_order_id(normalized_query)
+        return bool(key) and normalize_feature_status_order_id(number) == key
     if query_type == "project_manager":
-        return canonicalize_feature_status_project_manager(entry.get("project_manager")) == canonicalize_feature_status_project_manager(normalized_query)
+        name = canonicalize_feature_status_project_manager(normalized_query)
+        return bool(name) and canonicalize_feature_status_project_manager(entry.get("project_manager")) == name
 
     text_query = normalized_query.lower()
     customer_query = normalize_feature_status_customer_id(normalized_query)
@@ -7440,6 +7447,20 @@ def sort_feature_status_project_managers(managers):
     return ordered
 
 
+def feature_status_sheet_rows(spreadsheet, config):
+    rows = spreadsheet.worksheet(config["sheet"]).get_all_values()
+    for index, row in enumerate(rows[1:], start=2):
+        def cell(field):
+            column = config[field] - 1
+            return normalize_legacy_hebrew_text(row[column].strip()) if column < len(row) else ""
+
+        yield dict(row=index, sheet=config["sheet"], business_name=cell("business_col"),
+                   customer_id=cell("customer_col"), order_id=cell("order_col"),
+                   project_manager=cell("project_manager_col"),
+                   status=normalize_legacy_hebrew_text(resolve_feature_status_value(row, config)),
+                   date=parse_report_date(cell("date_col"), config["date_order"]))
+
+
 def build_feature_status_dashboard(month_value="", query_text="", query_type="all", status_filter="", project_manager_filter=""):
     selected_month = feature_status_selected_month(month_value)
     all_months = bool(str(query_text or "").strip()) and query_type in {"all", "customer_id", "order_id"}
@@ -7449,51 +7470,52 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
     all_entries = []
     query_scope_entries = []
     available_statuses = set()
-    available_project_managers = set()
+    cards, receipts = [], []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        use_nimbus = supabase_ticketing_enabled()
+        if use_nimbus:
+            orders_job = pool.submit(list, nimbus_reports.orders(_supabase_request))
+            receipts_job = pool.submit(list, nimbus_reports.receipts(_supabase_request))
+        sheets = {config["key"]: list(feature_status_sheet_rows(spreadsheet, config))
+                  for config in FEATURE_STATUS_SERVICES}
+        if use_nimbus:
+            cards, receipts = orders_job.result(), receipts_job.result()
+    monthly_sms = not str(query_text or "").strip() and not project_manager_filter
+    completions = (sms_report_completions(spreadsheet, receipts) if monthly_sms
+                   else nimbus_reports.sms_completions(receipts, []))
+    nimbus_rows = nimbus_reports.status_rows(cards, receipts, completions)
+    available_project_managers = {
+        canonicalize_feature_status_project_manager(card.get("project_manager")) for card in cards
+    } - {""}
 
-    for config in FEATURE_STATUS_SERVICES:
-        ws = spreadsheet.worksheet(config["sheet"])
-        rows = ws.get_all_values()
-        source_rows = [
-            (index, row, config["sheet"], config.get("date_order", "mdy"))
-            for index, row in enumerate(rows[1:], start=2)
-        ]
-        # The monthly SMS completion count comes from number allocations, just
-        # like FEATURE_REPORT_SERVICES. Identity/manager searches still use the
-        # order sheet, since allocations do not contain those customer details.
-        if config["key"] == "sms" and not str(query_text or "").strip() and not project_manager_filter:
-            source_rows = [
-                item for item in source_rows
-                if canonicalize_feature_status_label(resolve_feature_status_value(item[1], config)) != STATUS_DONE
-            ]
-            allocation_config = FEATURE_REPORT_SERVICES["sms"]
-            allocation_rows = spreadsheet.worksheet(allocation_config["sheet"]).get_all_values()
-            for index, allocation in enumerate(allocation_rows[1:], start=2):
-                used_col = allocation_config["status_col"]
-                if len(allocation) < used_col or not report_checkbox_marked(allocation[used_col - 1]):
-                    continue
-                row = [""] * max(config["status_col"], config["date_col"])
-                domain = allocation[CGR_COL_DOMAIN - 1].strip() if len(allocation) >= CGR_COL_DOMAIN else ""
-                row[config["business_col"] - 1] = domain or allocation[0]
-                row[config["status_col"] - 1] = STATUS_DONE
-                row[config["date_col"] - 1] = allocation[allocation_config["date_col"] - 1]
-                source_rows.append((index, row, allocation_config["sheet"], allocation_config.get("date_order", "mdy")))
+    configs = list(FEATURE_STATUS_SERVICES)
+    for sku, key in nimbus_reports.NIMBUS_ONLY.items():
+        if nimbus_rows.get(key):
+            configs.append({"key": key, "label": nimbus_forms.SKU_FEATURES[sku], "sheet": "Nimbus 360"})
+    for config in configs:
+        sheet_rows = sheets.get(config["key"], [])
+        combined = nimbus_reports.merge_rows(sheet_rows, nimbus_rows[config["key"]])
         entries = []
-        scoped_entries = []
+        if config["key"] == "sms" and monthly_sms:
+            # Legacy completed SMS is counted by allocated number, never by a second order row.
+            combined = [entry for entry in combined if not (
+                canonicalize_feature_status_label(entry["status"]) == STATUS_DONE
+                and not entry.get("sms_receipt")
+            )]
+            combined.extend(dict(item, sheet=CGR_SHEET_NAME, status=STATUS_DONE, customer_id="",
+                                 order_id="", project_manager="") for item in completions if not item.get("order_id"))
 
-        for row_index, row, source_sheet, date_order in source_rows:
-            status_value = normalize_legacy_hebrew_text(resolve_feature_status_value(row, config))
-            date_value = (row[config["date_col"] - 1] if len(row) >= config.get("date_col", 0) else "").strip()
-            entry_date = parse_report_date(date_value, date_order)
-            if not entry_date and not all_months:
+        for source in combined:
+            entry_date = source["date"]
+            if not all_months and (not entry_date or entry_date.replace(day=1) != selected_month):
                 continue
-            if not all_months and (entry_date.year != selected_month.year or entry_date.month != selected_month.month):
-                continue
-
-            business_name = normalize_legacy_hebrew_text((row[config.get("business_col", 1) - 1] if len(row) >= config.get("business_col", 1) else "").strip())
-            customer_id = normalize_legacy_hebrew_text((row[config.get("customer_col", 2) - 1] if len(row) >= config.get("customer_col", 2) else "").strip())
-            order_id = normalize_legacy_hebrew_text((row[config.get("order_col", 5) - 1] if len(row) >= config.get("order_col", 5) else "").strip())
-            project_manager = normalize_legacy_hebrew_text((row[config.get("project_manager_col", 6) - 1] if len(row) >= config.get("project_manager_col", 6) else "").strip())
+            row_index = source["row"]
+            source_sheet = source["sheet"]
+            status_value = source["status"]
+            business_name = source["business_name"]
+            customer_id = source["customer_id"]
+            order_id = source["order_id"]
+            project_manager = source["project_manager"]
             canonical_project_manager = canonicalize_feature_status_project_manager(project_manager)
             canonical_status = canonicalize_feature_status_label(status_value)
             display_status = canonical_status if canonical_status in set(FEATURE_STATUS_COUNTER_ORDER) | {"לא הוגדר"} else status_value
@@ -7515,8 +7537,8 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
                 "sheet": normalize_legacy_hebrew_text(source_sheet),
             }
             available_statuses.add(canonical_status)
-            if canonical_project_manager or project_manager:
-                available_project_managers.add(canonical_project_manager or project_manager)
+            if canonical_project_manager:
+                available_project_managers.add(canonical_project_manager)
             if not feature_status_entry_matches(
                 entry,
                 query_text=query_text,
@@ -7525,7 +7547,6 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
                 project_manager_filter=project_manager_filter,
             ):
                 continue
-            scoped_entries.append(entry)
             query_scope_entries.append(entry)
             if not feature_status_entry_matches(
                 entry,
@@ -7586,7 +7607,7 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
         "entries": visible_entries,
         "visible_entry_count": len(visible_entries),
         "available_statuses": sorted(available_statuses),
-        "available_project_managers": sort_feature_status_project_managers(set(FEATURE_STATUS_PROJECT_MANAGERS_ORDER) | available_project_managers),
+        "available_project_managers": sort_feature_status_project_managers(available_project_managers),
         "status_counts": [{"label": label, "count": status_counts.get(label, 0)} for label in FEATURE_STATUS_COUNTER_ORDER + ["סטטוס אחר"]],
         "summary": {
             "total_entries": total_entries,
@@ -7656,45 +7677,17 @@ def lookup_feature_status_by_customer_id(customer_id):
     if not normalized_customer_id:
         raise ValueError("יש להזין מספר ח.פ של העסק")
 
-    client = get_gspread_client()
-    spreadsheet = client.open_by_key(SPREADSHEET_ID)
+    dashboard = build_feature_status_dashboard(query_text=normalized_customer_id, query_type="customer_id")
     services = []
-    business_names = []
-
-    for config in FEATURE_STATUS_SERVICES:
-        ws = spreadsheet.worksheet(config["sheet"])
-        rows = ws.get_all_values()
-        entries = []
-
-        for row_index, row in enumerate(rows[1:], start=2):
-            row_customer_id = normalize_feature_status_customer_id(row[1] if len(row) >= 2 else "")
-            if row_customer_id != normalized_customer_id:
-                continue
-
-            business_name = (row[0] if len(row) >= 1 else "").strip()
-            status_value = (row[config["status_col"] - 1] if len(row) >= config["status_col"] else "").strip()
-            row_customer_display = (row[1] if len(row) >= 2 else "").strip()
-
-            if business_name and business_name not in business_names:
-                business_names.append(business_name)
-
-            entries.append({
-                "row": row_index,
-                "business_name": business_name,
-                "customer_id": row_customer_display,
-                "status": status_value or "לא הוגדר",
-            })
-
-        entries = collapse_feature_status_entries(entries)
-
-        services.append({
-            "key": config["key"],
-            "label": config["label"],
-            "sheet": normalize_legacy_hebrew_text(config["sheet"]),
-            "found": bool(entries),
-            "entry_count": len(entries),
-            "entries": entries,
-        })
+    business_names = list(dict.fromkeys(entry["business_name"] for entry in dashboard["entries"]
+                                        if entry["business_name"]))
+    by_key = {service["key"]: service for service in dashboard["services"]}
+    ordered_keys = [config["key"] for config in FEATURE_STATUS_SERVICES]
+    ordered_keys.extend(key for key in by_key if key not in ordered_keys)
+    for key in ordered_keys:
+        service = by_key[key]
+        entries = collapse_feature_status_entries(service["entries"])
+        services.append({**service, "found": bool(entries), "entry_count": len(entries), "entries": entries})
 
     found_count = len([service for service in services if service["found"]])
     return {
@@ -8933,6 +8926,8 @@ def features_status_page():
 @app.route("/features-status-data")
 def features_status_data():
     try:
+        if request.args.get("customer_id") and len(request.args) == 1:
+            return jsonify({"ok": True, **lookup_feature_status_by_customer_id(request.args["customer_id"])})
         payload = build_feature_status_dashboard(
             month_value=request.args.get("month", ""),
             query_text=request.args.get("query", "") or request.args.get("customer_id", ""),
@@ -10874,6 +10869,7 @@ def mark_done():
         if cgr_updates:
             cgr_ws = spreadsheet.worksheet(CGR_SHEET_NAME)
             cgr_ws.batch_update(cgr_updates)
+            invalidate_feature_report_cache()
             for receipt in unsaved:
                 nimbus_features.finish_sms(_supabase_request, receipt)
 
@@ -11137,6 +11133,7 @@ def export_csv():
 
     if spreadsheet and (status_updates or cgr_updates):
         invalidate_sms_sheet_cache()
+        invalidate_feature_report_cache()
 
     output = io.StringIO(newline="")
     writer = csv.DictWriter(output, fieldnames=["name", "caller_id_number", "number", "template"])
@@ -11244,6 +11241,7 @@ SMS_FORMS_RETRY = "ההקמה ב־VOIPAPPZ אושרה. יש ללחוץ על הש
 def sync_confirmed_sms(receipt):
     try:
         nimbus_sms.sync(_supabase_request, receipt)
+        invalidate_feature_report_cache()
         return True
     except (nimbus_forms.FormsConfigurationError, nimbus_forms.FormsResponseError,
             RuntimeError, ValueError, requests.RequestException, KeyError, TypeError, AttributeError) as exc:

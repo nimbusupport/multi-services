@@ -64,8 +64,10 @@ function normalizeLegacyHebrewData(value) {
 }
 
 function currentMonthValue() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit",
+  }).formatToParts(new Date());
+  return ["year", "month"].map(type => parts.find(p => p.type === type).value).join("-");
 }
 
 function escapeHtml(value) {
@@ -275,9 +277,12 @@ function renderResults(services) {
   }
 
   const visibleServices = services.filter((service) => service.entry_count > 0 || (Array.isArray(service.entries) && service.entries.length > 0));
-  const servicesToRender = visibleServices.length > 0 ? visibleServices : services;
+  if (!visibleServices.length) {
+    results.innerHTML = '<p class="service-empty">לא נמצאו פיצ׳רים שמתאימים לסינון.</p>';
+    return;
+  }
 
-  results.innerHTML = servicesToRender.map((service) => {
+  results.innerHTML = visibleServices.map((service) => {
     const entries = Array.isArray(service.entries) ? service.entries : [];
     const statusValue = entries[0]?.status_category || entries[0]?.status || "";
     return `
@@ -302,19 +307,25 @@ function renderResults(services) {
   }).join("");
 }
 
+let activeLoad;
+const submitLabel = button.innerHTML;
+
 async function loadFeatureStatuses() {
+  activeLoad?.abort();
+  const controller = new AbortController();
+  activeLoad = controller;
   const month = monthInput.value || currentMonthValue();
   monthInput.value = month;
   setLoadingState(true);
-  const originalButtonText = button.innerHTML;
   button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>טוען...</span>';
   setMessage("טוען את נתוני סטטוס הפיצ'רים...");
   renderLoadingState();
 
   try {
     const params = buildRequestParams();
-    const res = await fetch(`/features-status-data?${params.toString()}`);
+    const res = await fetch(`/features-status-data?${params.toString()}`, {signal: controller.signal});
     const data = normalizeLegacyHebrewData(await res.json().catch(() => ({})));
+    if (controller.signal.aborted) return;
 
     if (!res.ok || !data.ok) {
       throw new Error(data.message || "אירעה שגיאה בטעינת נתוני הפיצ'רים");
@@ -332,14 +343,17 @@ async function loadFeatureStatuses() {
     syncExportState(data);
     setMessage(data.all_months ? "תוצאות החיפוש מוצגות מכל החודשים." : "הנתונים נטענו בהצלחה.");
   } catch (err) {
+    if (controller.signal.aborted) return;
     statusCounterGrid.innerHTML = "";
     summaryGrid.innerHTML = "";
     results.innerHTML = "";
     syncExportState(null);
     setMessage(err.message || "אירעה שגיאה בטעינת נתוני הפיצ'רים", true);
   } finally {
-    setLoadingState(false);
-    button.innerHTML = originalButtonText;
+    if (activeLoad === controller) {
+      setLoadingState(false);
+      button.innerHTML = submitLabel;
+    }
   }
 }
 
@@ -365,25 +379,10 @@ form?.addEventListener("submit", async (event) => {
 
 monthInput?.addEventListener("change", loadFeatureStatuses);
 statusFilterSelect?.addEventListener("change", loadFeatureStatuses);
-projectManagerFilterSelect?.addEventListener("change", () => {
-  if (queryTypeSelect.value === "project_manager" && !projectManagerFilterSelect.value) {
-    syncExportState(null);
-    setMessage("בחר/י מנהל פרויקט כדי לטעון את הנתונים.");
-    return;
-  }
-  loadFeatureStatuses();
-});
+projectManagerFilterSelect?.addEventListener("change", loadFeatureStatuses);
 queryTypeSelect?.addEventListener("change", () => {
   syncQueryMode();
-  if (queryTypeSelect.value === "project_manager") {
-    if (!projectManagerFilterSelect.value) {
-      syncExportState(null);
-      setMessage("בחר/י מנהל פרויקט כדי לטעון את הנתונים.");
-      return;
-    }
-    loadFeatureStatuses();
-    return;
-  }
+  if (queryTypeSelect.value === "project_manager" && currentPayload && !currentPayload.all_months) return;
   loadFeatureStatuses();
 });
 resetButton?.addEventListener("click", resetFeatureStatusFilters);
