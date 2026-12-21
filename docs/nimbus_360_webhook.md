@@ -41,3 +41,9 @@ The snapshot's `card` JSONB contains `business_id`, `status`, `sales_agent`, and
 3. Configure Forms to send updates and backfill existing orders. Confirm the endpoint returns `200` and the expected applied count.
 
 The Nimbus list, search, customer card, and studio exports read saved snapshots by default. Vercel always uses Supabase. For local diagnostics, set `NIMBUS_360_ORDER_SOURCE=pull` to query Forms directly.
+
+## Recover missing deliveries
+
+Run `python -m scripts.sync_nimbus_orders` from the repository root with the app's Forms and Supabase credentials. This reads the Forms changes feed from the beginning, keeps the highest revision per order and imports new or newer orders through the same database function as the webhook. It checks the stored revisions after writing. Existing domain overrides and feature receipts remain in place.
+
+For an incremental run, pass `--after` with the cursor from the **final summary of a successful run**. Progress lines only indicate how far the reader has scanned. If a run fails, restart from the previous successful cursor or omit it for a full scan.

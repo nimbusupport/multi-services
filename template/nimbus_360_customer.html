@@ -278,7 +278,7 @@
             {{ field('סטטוס', card.status, 'status') }}
             {{ field('כתובת', card.address, waze=true) }}
             {{ field('נוצר בתאריך', card.created_at, 'date') }}
-            {{ field('תואם בתאריך', card.signature_completed_at, 'date') }}
+            {{ field('תואם בתאריך', card.scheduled_date, 'date') }}
             {{ field('תאריך ביצוע התקנה', card.assigned_at|default(none), 'date') }}
             {{ field('טכנאי', card.technician_name) }}
             {% for label, email_label, phone_label, contact in [
