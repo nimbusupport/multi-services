@@ -1,0 +1,70 @@
+import unittest
+from unittest.mock import Mock, patch
+
+import app as application
+
+
+class CustomerRecordingTests(unittest.TestCase):
+    def setUp(self):
+        self.path = "/nimbus-360-central/customer/ORD-2026-09905/recordings"
+        self.files = Mock()
+        drive = patch.object(application, "get_drive_service")
+        drive.start().return_value.files.return_value = self.files
+        self.addCleanup(drive.stop)
+        card = patch.object(application, "get_nimbus_customer_card",
+                            return_value={"features": [{"sku": "HOT-000568"}]})
+        self.card = card.start()
+        self.addCleanup(card.stop)
+        self.item = {"id": "sample_1", "name": "הקלטת פתיח - 09905.wav", "size": "10",
+                     "mimeType": "audio/wav", "parents": [application.DRIVE_DONE_FOLDER_ID]}
+
+    def get(self, suffix="", headers=None, logged_in=True):
+        app = application.app
+        with app.test_request_context(self.path + suffix, headers=headers):
+            application.session["logged_in"] = logged_in
+            return app.make_response(app.dispatch_request())
+
+    def test_both_folders_pagination_and_distinct_files(self):
+        waiting = {**self.item, "name": "09905 - הקלטה.wav", "id": "waiting",
+                   "parents": [application.DRIVE_FOLDER_ID]}
+        other = {**self.item, "name": "מספר 123409905.wav", "id": "other"}
+        done = {**self.item, "name": "עוד הקלטה - 09905.wav", "id": "sample_2"}
+        self.files.list.return_value.execute.side_effect = [
+            {"files": [waiting, other, self.item], "nextPageToken": "next"},
+            {"files": [done, self.item]},
+        ]
+        result = self.get().get_json()["recordings"]
+        self.assertEqual([item["url"].split("/")[-1] for item in result], ["waiting", "sample_1", "sample_2"])
+        params = self.files.list.call_args.kwargs
+        self.assertIn(application.DRIVE_FOLDER_ID, params["q"])
+        self.assertIn(application.DRIVE_DONE_FOLDER_ID, params["q"])
+        self.assertEqual(params["pageToken"], "next")
+        self.files.get_media.assert_not_called()
+
+    def test_only_authorized_order_and_audio_files(self):
+        self.assertEqual(self.get(logged_in=False).status_code, 401)
+        self.card.assert_not_called()
+        for changed in ({"parents": ["another-folder"]}, {"name": "09906 - other.wav"},
+                        {"name": "ORD-2025-09905.wav"}, {"trashed": True}, {"mimeType": "text/plain"}):
+            self.files.get.return_value.execute.return_value = {**self.item, **changed}
+            self.assertEqual(self.get("/sample_1").status_code, 404)
+        self.card.return_value = {"features": [{"sku": "HOT-000513"}]}
+        self.assertEqual(self.get().status_code, 404)
+        self.files.get_media.assert_not_called()
+
+    def test_seek_and_download(self):
+        self.files.get.return_value.execute.return_value = self.item
+        media = self.files.get_media.return_value
+        media.headers = {}
+        media.execute.return_value = b"345"
+        result = self.get("/sample_1", headers={"Range": "bytes=3-5"})
+        self.assertEqual(result.status_code, 206)
+        self.assertEqual(result.headers["Content-Range"], "bytes 3-5/10")
+        self.assertEqual(result.data, b"345")
+        self.assertEqual(media.headers["Range"], "bytes=3-5")
+        self.assertEqual(self.get("/sample_1", headers={"Range": "bytes=20-"}).status_code, 416)
+        media.execute.return_value = b"0123456789"
+        result = self.get("/sample_1?download=1")
+        self.assertEqual(result.status_code, 200)
+        self.assertIn("attachment", result.headers["Content-Disposition"])
+        self.assertEqual(result.data, b"0123456789")

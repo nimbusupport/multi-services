@@ -310,6 +310,19 @@ tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
   color: var(--ink);
 }
 .sms-text-dialog::backdrop { background: #08152aaa; }
+.recording-player { padding: clamp(0.75rem, 3vw, 1.25rem); box-shadow: var(--shadow); overflow-y: auto; }
+.recording-player h2 { margin: 0; font-size: 1.15rem; }
+.recording-player .copy-row { font-size: 1.35rem; }
+.recording-player [role="status"]:empty { display: none; }
+.recording-list, .recording-entry { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.8rem; }
+.recording-entry { background: var(--canvas); border: 1px solid var(--line); border-radius: 12px; padding: 0.75rem; }
+.recording-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.55rem; }
+.recording-index { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; color: var(--accent); background: var(--layer); font-weight: 700; }
+.recording-name { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 0.9rem; }
+.recording-download { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.85rem; font-weight: 700; text-decoration: none; color: white; background: var(--action); padding: 0.45rem 0.65rem; border-radius: 8px; }
+.recording-download:hover { background: var(--action-hover); }
+.recording-entry audio { display: block; width: 100%; min-width: 0; max-width: 100%; }
+.recording-error { margin: 0; font-size: 0.85rem; color: var(--muted); }
 .sms-text-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-block-end: 0.8rem; }
 .sms-text-entry { display: flex; align-items: start; gap: 0.6rem; margin-block-start: 0.5rem; }
 .sms-text-entry pre { flex: 1; min-width: 0; margin: 0; padding: 0.65rem; border-radius: 8px; background: var(--layer); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -264,7 +264,67 @@
     return (customer) => matches.some((match) => match(customer));
   }
 
+  function setupRecordingPlayer(dialog) {
+    const list = dialog.querySelector(".recording-list");
+    const status = dialog.querySelector("[data-recordings-status]");
+    const template = dialog.querySelector("template");
+    let controller;
+
+    dialog.addEventListener("close", () => {
+      controller?.abort();
+      for (const audio of list.querySelectorAll("audio")) {
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+      }
+      list.replaceChildren();
+    });
+
+    function addRecording(recording, index) {
+      const entry = template.content.firstElementChild.cloneNode(true);
+      const name = entry.querySelector(".recording-name");
+      const audio = entry.querySelector("audio");
+      const download = entry.querySelector("a");
+      const number = index + 1;
+      entry.querySelector(".recording-index").textContent = number;
+      name.textContent = recording.name.replace(/\.[^.]+$/, "");
+      name.title = recording.name;
+      download.href = recording.url + "?download=1";
+      download.setAttribute("aria-label", `הורדת הקלטה ${number}`);
+      audio.setAttribute("aria-label", `הקלטה ${number} — ${recording.name}`);
+      audio.addEventListener("play", () => {
+        for (const other of list.querySelectorAll("audio")) {
+          if (other !== audio) other.pause();
+        }
+      });
+      audio.addEventListener("error", () => { entry.querySelector(".recording-error").hidden = false; });
+      audio.src = recording.url;
+      list.append(entry);
+    }
+
+    for (const button of main.querySelectorAll("[data-open-recordings]")) {
+      button.addEventListener("click", async () => {
+        controller = new AbortController();
+        const { signal } = controller;
+        status.textContent = "טוען הקלטות…";
+        dialog.showModal();
+        try {
+          const response = await fetch(dialog.dataset.url, { signal, cache: "no-store" });
+          if (!response.ok) throw new Error();
+          const data = await response.json();
+          if (signal.aborted) return;
+          status.textContent = data.recordings.length ? "" : "לא נמצאו הקלטות להזמנה זו";
+          data.recordings.forEach(addRecording);
+        } catch {
+          if (!signal.aborted) status.textContent = "לא ניתן לטעון את ההקלטות כרגע. נסו לפתוח את הנגן שוב.";
+        }
+      });
+    }
+  }
+
   function setupCustomerCard() {
+    const player = byId("recording-player");
+    if (player) setupRecordingPlayer(player);
     for (const link of document.querySelectorAll("[data-card-back]")) {
       link.addEventListener("click", (event) => {
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;

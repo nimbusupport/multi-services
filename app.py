@@ -40,6 +40,7 @@ from googleapiclient.http import MediaIoBaseDownload
 from dotenv import load_dotenv
 from flask import session, redirect, url_for
 from services import nimbus_bot_sync, nimbus_features, nimbus_forms, nimbus_order_inbox, nimbus_recording_sync
+from services import nimbus_recordings
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -8176,8 +8177,42 @@ def nimbus_360_customer(order_number):
         domain_edit_url = url_for("nimbus_360_customer_domain", order_number=order_number)
     return render_template(
         "nimbus_360_customer.html", card=card, error=error, domain_edit_url=domain_edit_url,
-        whatsapp_number=nimbus_forms.whatsapp_number,
+        whatsapp_number=nimbus_forms.whatsapp_number, recording_skus=nimbus_features.SERVICES["recording"],
     ), status, headers
+
+
+@app.get("/nimbus-360-central/customer/<order_number>/recordings")
+@app.get("/nimbus-360-central/customer/<order_number>/recordings/<file_id>")
+def nimbus_customer_recordings(order_number, file_id=None):
+    if not session.get("logged_in"):
+        return api_error("יש להתחבר כדי להאזין להקלטות", 401, "login_required")
+    if not nimbus_forms.ORDER_NUMBER.fullmatch(order_number) or (
+        file_id and not re.fullmatch(r"[A-Za-z0-9_-]+", file_id)
+    ):
+        return api_error("פרטי ההקלטה אינם תקינים", 400, "invalid_recording")
+    try:
+        card = get_nimbus_customer_card(order_number)
+        if not card or not any(nimbus_forms.sku_key(i) in nimbus_features.SERVICES["recording"]
+                               for i in card.get("features") or []):
+            return api_error("הקלטת פתיח לא נמצאה בהזמנה", 404, "recording_not_found")
+        files = get_drive_service(readonly=True).files()
+        folders = (DRIVE_FOLDER_ID, DRIVE_DONE_FOLDER_ID)
+        if file_id:
+            item = files.get(fileId=file_id, fields="id,name,parents,trashed,mimeType,size").execute()
+            if not nimbus_recordings.matches(item, folders, order_number):
+                return api_error("ההקלטה לא נמצאה בהזמנה", 404, "recording_not_found")
+            return nimbus_recordings.audio_response(files, item, request, download=request.args.get("download") == "1")
+
+        recordings = []
+        for item in nimbus_recordings.find(files, folders, order_number):
+            recordings.append({
+                "name": item["name"],
+                "url": url_for("nimbus_customer_recordings", order_number=order_number, file_id=item["id"]),
+            })
+        return jsonify({"ok": True, "recordings": recordings}), 200, {"Cache-Control": "private, no-store"}
+    except Exception as exc:
+        app.logger.warning("Customer recording lookup failed: %s", type(exc).__name__)
+        return api_error("לא ניתן לטעון את ההקלטות כרגע", 502, "recording_unavailable")
 
 
 @app.patch("/nimbus-360-central/customer/<order_number>/domain")

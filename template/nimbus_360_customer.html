@@ -127,6 +127,13 @@
                       <p>לא קיים נוסח בהזמנה</p>
                     {% endfor %}
                   </dialog>
+                {% elif item.sku|upper in recording_skus %}
+                  <button type="button" class="copy-row" data-open-recordings aria-haspopup="dialog"
+                          aria-controls="recording-player" aria-label="השמעת הקלטות פתיח" title="השמעת הקלטות פתיח">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3 9h4l5-5v16l-5-5H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/>
+                    </svg>
+                  </button>
                 {% else %}—{% endif %}
               </td>
               {% endif %}
@@ -220,6 +227,34 @@
       <section id="card-features-body" class="card-order-body" aria-labelledby="card-features-toggle" hidden>
         {{ items_table(card.features, 'אין פיצ׳רים בהזמנה זו', card.order_number) }}
       </section>
+      <dialog id="recording-player" class="sms-text-dialog recording-player" aria-labelledby="recordings-title"
+              data-url="{{ url_for('nimbus_customer_recordings', order_number=card.order_number) }}">
+        <div class="sms-text-heading">
+          <div>
+            <h2 id="recordings-title">הקלטות פתיח</h2>
+            <bdi class="order-id">{{ card.order_number }}</bdi>
+          </div>
+          <form method="dialog"><button class="copy-row" type="submit" aria-label="סגירה" autofocus>×</button></form>
+        </div>
+        <p role="status" data-recordings-status></p>
+        <div class="recording-list"></div>
+        <template id="recording-entry">
+          <div class="recording-entry">
+            <div class="recording-header">
+              <span class="recording-index"></span>
+              <bdi class="recording-name"></bdi>
+              <a class="recording-download" download>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
+                </svg>
+                הורדה
+              </a>
+            </div>
+            <audio controls preload="none" dir="ltr"></audio>
+            <p class="recording-error" role="alert" hidden>לא ניתן להשמיע את הקובץ. אפשר לנסות להוריד אותו.</p>
+          </div>
+        </template>
+      </dialog>
 
       <div class="card-columns">
         <section class="card-panel" aria-labelledby="business-title">
