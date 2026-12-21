@@ -176,7 +176,8 @@ def normalize_order(record, *, prefer_order_status=False):
     status = order.get("status") if prefer_order_status else installation.get("status")
     if order.get("signature_status") == "completed":
         status = "signature_completed"
-    lifecycle_order = (payload.get("lifecycle") or {}).get("order") or {}
+    lifecycle = payload.get("lifecycle") or {}
+    lifecycle_order = lifecycle.get("order") or {}
     fallback_status = status or installation.get("status") or order.get("status") or assignment.get("status")
 
     return {
@@ -187,6 +188,7 @@ def normalize_order(record, *, prefer_order_status=False):
         "domain_number": telephony.get("domain_number"),
         "created_at": order.get("created_at"),
         "scheduled_date": installation.get("scheduled_date") or assignment.get("scheduled_date"),
+        "installation_completed_at": (lifecycle.get("installation") or {}).get("completed_at"),
         "signature_completed_at": order.get("signature_completed_at"),
         "assigned_at": technician_assignment.get("assigned_at"),
         "status": lifecycle_order.get("status", fallback_status),

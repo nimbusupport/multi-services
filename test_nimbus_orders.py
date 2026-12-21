@@ -80,6 +80,31 @@ class NimbusOrderTests(unittest.TestCase):
             sync_nimbus_orders.sync(None)
         save.assert_not_called()
 
+    def test_installation_date_uses_only_lifecycle_completion(self):
+        assigned = "2026-12-20T20:03:42Z"
+        scheduled = "2026-12-21T07:00:00Z"
+        completed = "2026-12-21T08:35:00Z"
+        self.payload["installations"] = [{
+            "scheduled_date": scheduled,
+            "assignments": [{"assigned_at": assigned, "technician_name": "Installer"}],
+        }]
+        template = Environment(loader=FileSystemLoader("template")).get_template("nimbus_360_customer.html")
+        for installation in (None, {"status": "pending", "completed_at": None},
+                             {"status": "completed", "completed_at": completed}):
+            with self.subTest(installation=installation):
+                self.payload["lifecycle"]["installation"] = installation
+                snapshot, = nimbus_order_inbox.prepare_batch(self.record)
+                card = snapshot["card"]
+                self.assertEqual(card["assigned_at"], assigned)
+                expected = (installation or {}).get("completed_at")
+                self.assertEqual(card["installation_completed_at"], expected)
+                html = template.render(card=card, url_for=lambda *args, **kwargs: "/",
+                                       whatsapp_number=nimbus_forms.whatsapp_number)
+                self.assertIn(scheduled, html)
+                field = html.split("<dt>תאריך ביצוע התקנה</dt>")[1].split("</dd>")[0]
+                self.assertNotIn(assigned, field)
+                self.assertIn(expected or 'class="card-empty"', field)
+
     def test_whatsapp_number(self):
         for phone in ("+972 (0)54-2345678", "00972542345678", "972542345678"):
             self.assertEqual(nimbus_forms.whatsapp_number(phone), "972542345678")
