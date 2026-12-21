@@ -214,7 +214,7 @@ def confirm_sms(request, entry, domain, did, number, text):
     receipt = {
         "order_id": entry["order_id"], "feature_key": entry["feature_key"],
         "numbercgr": number, "domain": domain, "did": did, "cgr_saved": False,
-        "sms_item_id": entry["sms_item_id"], "sms_text": text, "forms_pending": True,
+        "sms_item_id": entry["sms_item_id"], "sms_text": text, "forms_pending": False,
     }
     request("POST", STATUS, json_body=receipt)
     return receipt

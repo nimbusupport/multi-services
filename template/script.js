@@ -376,9 +376,7 @@ function showUnallocated(items){
   unallocatedSms = items;
   const button = document.getElementById("complete-cgr");
   button.hidden = !items.length;
-  button.textContent = items.some(item => item.forms_pending)
-    ? `השלמת עדכון Forms ו־NumberCGRT (${items.length})`
-    : `השלמת עדכון NumberCGRT (${items.length})`;
+  button.textContent = `השלמת עדכון NumberCGRT (${items.length})`;
 }
 
 /* Load data */
@@ -398,7 +396,7 @@ async function loadData() {
       if(!Array.isArray(data) || data.length === 0){
         loadedData = [];
         renderTable();
-        if(!payload.drafts?.length && !unallocatedSms.length) alert("אין לקוחות שממתינים לשירות סמס");
+        if(!smsCreationRunning && !payload.drafts?.length && !unallocatedSms.length) alert("אין לקוחות שממתינים לשירות סמס");
         return;
       }
   
@@ -577,12 +575,6 @@ function getSelectedSmsCustomers(){
   return loadedData.filter(x => x.checked);
 }
 
-function collectSelectedNumberCgrValues(selected){
-  return selected
-    .map(item => (item.numbercgr || "").trim())
-    .filter(Boolean);
-}
-
 function getNumericDidValues(selected){
   return selected
     .map(item => normalizeDidValue(item.did))
@@ -612,92 +604,8 @@ function normalizePhoneWithZero(value){
   return digits.startsWith("0") ? digits : `0${digits}`;
 }
 
-function buildStartCreateHeader(selected){
-  return selected.map(item => {
-    const domain = (item.domain || "-").trim() || "-";
-    const numberCgr = (item.numbercgr || "-").trim() || "-";
-    return `Create Ring Group 410 in Domain ${domain} Add NumberCGRT ${numberCgr}`;
-  }).join("\n");
-}
-
-function buildStartCreateNoticeHtml(selected, stepResults){
-  const headlineHtml = selected.map(item => {
-    const domain = (item.domain || "-").trim() || "-";
-    const numberCgr = (item.numbercgr || "-").trim() || "-";
-    return `<div class="start-create-headline-line">${escapeHtml(`Create Ring Group 410 in Domain ${domain} Add NumberCGRT ${numberCgr}`)}</div>`;
-  }).join("");
-
-  const customersHtml = selected.map(item => {
-    const domain = (item.domain || "-").trim() || "-";
-    const numberCgr = (item.numbercgr || "-").trim() || "-";
-    return `
-      <div class="start-create-customer-row">
-        <div class="start-create-customer-main">
-          <div class="start-create-customer-domain">Domain: ${escapeHtml(domain)}</div>
-          <div class="start-create-customer-number">NumberCGRT: ${escapeHtml(numberCgr)}</div>
-        </div>
-        <button class="app-notice-action app-notice-inline-copy" type="button" data-copy-value="${escapeHtml(numberCgr)}">Copy</button>
-      </div>
-    `;
-  }).join("");
-
-  const stepsText = Array.isArray(stepResults) ? stepResults.filter(Boolean).join("\n\n") : "";
-  const stepsHtml = stepsText
-    ? `<div class="start-create-steps">${escapeHtml(stepsText)}</div>`
-    : "";
-
-  return `
-    <div class="start-create-summary">
-      <div class="start-create-headline">${headlineHtml}</div>
-      <div class="start-create-customer-list">${customersHtml}</div>
-      ${stepsHtml}
-    </div>
-  `;
-}
-
 async function copyTextToClipboard(text){
   await navigator.clipboard.writeText(String(text ?? ""));
-}
-
-function showStartCreateNotice(message, type, selected, stepResults = []){
-  const numberCgrValues = collectSelectedNumberCgrValues(selected);
-  const actions = [];
-
-  if(numberCgrValues.length){
-    actions.push({
-      label: "Copy NumberCGRT",
-      onClick: async () => {
-        await copyTextToClipboard(numberCgrValues.join("\n"));
-        showAppSuccess("NumberCGRT copied");
-      }
-    });
-  }
-
-  actions.push({
-    label: "Close",
-    onClick: (notice) => {
-      notice?.remove();
-    }
-  });
-
-  showAppNotice(message, type, {
-    timeout: false,
-    actions,
-    title: "Create Ring Group 410",
-    messageHtml: buildStartCreateNoticeHtml(selected, stepResults),
-    onRender: (notice) => {
-      notice.querySelectorAll("[data-copy-value]").forEach(button => {
-        button.addEventListener("click", async () => {
-          const value = button.getAttribute("data-copy-value") || "";
-          if(!value){
-            return;
-          }
-          await copyTextToClipboard(value);
-          showAppSuccess("NumberCGRT copied");
-        });
-      });
-    }
-  });
 }
 
 function buildCustomerNoticeTitle(customer){
@@ -1262,7 +1170,7 @@ function formatSmsResultLine(result){
   const domain = (result.domain || "UNKNOWN").trim() || "UNKNOWN";
 
   if(result.warning) return `⚠️ ${domain} — ${result.warning}`;
-  if(result.forms_pending) return `⚠️ ${domain} — ${result.message}`;
+
   if(result.success){
     return `✅ ${domain} Created`;
   }
@@ -1440,9 +1348,6 @@ async function runInforuMailStep(selected = getSelectedSmsCustomers()){
     if(newDids.length !== dids.length){
       messageParts.push(`Skipped already logged DID: ${dids.length - newDids.length}`);
     }
-    if(json.warning){
-      messageParts.push(`Warning: ${json.warning}`);
-    }
     const message = messageParts.join("\n");
 
     return {
@@ -1521,9 +1426,6 @@ async function runInforuMailStepForCustomers(customers){
     if(newDids.length !== dids.length){
       messageParts.push(`Skipped already logged DID: ${dids.length - newDids.length}`);
     }
-    if(json.warning){
-      messageParts.push(`Warning: ${json.warning}`);
-    }
 
     return {
       ok: true,
@@ -1575,9 +1477,7 @@ async function runCreateSmsStep(selected = getSelectedSmsCustomers()){
     const results = Array.isArray(json.results) ? json.results : [];
     const lines = results.map(formatSmsResultLine).filter(Boolean);
     const allSuccessful = results.length === selected.length && results.every(result => result?.success);
-    const created = selected.flatMap((item, i) =>
-      item.order_id && (results[i]?.success || results[i]?.forms_pending)
-        ? [{...item, forms_pending: !!results[i].forms_pending}] : []);
+    const created = selected.filter((item, i) => item.order_id && results[i]?.success);
     const completed = new Set(created.map(smsRowKey));
     loadedData = loadedData.filter(item => !completed.has(smsRowKey(item)));
     if(created.length) showUnallocated([...unallocatedSms, ...created]);
@@ -1770,46 +1670,24 @@ async function runSelectedSmsFlow(){
     showAppNotice("יש למלא Domain, DID/Name ו־NumberCGRT לכל הזמנת Nimbus", "error");
     return;
   }
-  const stepResults = [];
 
   const inforuResult = await runInforuMailStep(selected);
-  stepResults.push(`1. Inforu Mail\n${inforuResult.message}`);
   if(!inforuResult.ok){
-    showStartCreateNotice(
-      `${buildStartCreateHeader(selected)}\n\n${stepResults.join("\n\n")}`,
-      "error",
-      selected,
-      stepResults
-    );
+    showAppNotice(inforuResult.message, "error");
     return;
   }
 
   const createResult = await runCreateSmsStep(selected);
-  stepResults.push(`2. Create SMS\n${createResult.lines.length ? createResult.lines.join("\n") : createResult.message}`);
-  if(!createResult.ok){
-    const successful = selected.filter((item, i) => item.order_id && createResult.results?.[i]?.success);
-    if(successful.length){
-      const partial = await runMarkDoneStepForCustomers(successful);
-      stepResults.push(`3. Status Done\n${partial.message}`);
-    }
-    showStartCreateNotice(
-      `${buildStartCreateHeader(selected)}\n\n${stepResults.join("\n\n")}`,
-      "error",
-      selected,
-      stepResults
-    );
-    return;
+  const confirmed = createResult.ok ? selected :
+    selected.filter((item, i) => item.order_id && createResult.results?.[i]?.success);
+  const errors = createResult.ok
+    ? createResult.results.filter(result => result.warning).map(formatSmsResultLine)
+    : [createResult.message];
+  if(confirmed.length){
+    const done = await runMarkDoneStepForCustomers(confirmed);
+    if(!done.ok) errors.push(done.message);
   }
-
-  const markDoneResult = await runMarkDoneStepForCustomers(selected);
-  stepResults.push(`3. Status Done\n${markDoneResult.message}`);
-
-  showStartCreateNotice(
-    `${buildStartCreateHeader(selected)}\n\n${stepResults.join("\n\n")}`,
-    markDoneResult.ok ? "success" : "error",
-    selected,
-    stepResults
-  );
+  if(errors.length) showAppNotice(errors.join("\n"), "error");
 }
 
 function getManualCustomerInput(){
