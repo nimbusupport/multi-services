@@ -8359,6 +8359,8 @@ def nimbus_answering_sync_cron(human):
         spreadsheet = get_gspread_client().open_by_key(SPREADSHEET_ID)
         worksheet = spreadsheet.worksheet(sheet_name)
         result = nimbus_bot_sync.sync_inbox(spreadsheet, worksheet, _supabase_request, human=human)
+        if result.get("completed"):
+            invalidate_feature_report_cache()
     except (gspread.exceptions.GSpreadException, requests.RequestException, RuntimeError) as exc:
         app.logger.warning("Nightly Nimbus sync failed for %s: %s", sheet_name, type(exc).__name__)
         return jsonify({"ok": False, "message": "Answering service sync failed"}), 502

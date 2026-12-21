@@ -2,9 +2,12 @@
 
 import re
 
-from services import nimbus_forms
+from collections import defaultdict
+from datetime import datetime, timedelta
+
+from services import nimbus_features, nimbus_forms, nimbus_order_inbox
 from services.nimbus_recording_sync import (
-    export_order_date, export_project_number, inbox_cards, order_key,
+    ISRAEL, export_order_date, export_project_number, inbox_cards, order_key,
 )
 
 
@@ -107,8 +110,89 @@ def append_missing(spreadsheet, worksheet, orders, *, human=False):
     return len(pending)
 
 
+def bot_snapshots(request):
+    cursor = "0"
+    while cursor is not None:
+        rows, cursor = nimbus_order_inbox.page(
+            request, cursor, limit=100,
+            select=f"id,order_id,card,receipts:{nimbus_features.STATUS}(feature_key)",
+        )
+        yield from rows
+
+
+def completion_time(row):
+    # Unformatted Sheets dates are serial days in the spreadsheet's local time.
+    for value in (row[5], row[13] if len(row) > 13 else None):  # I, then Q
+        if isinstance(value, (int, float)) and 30000 < value < 100000:
+            return datetime(1899, 12, 30, tzinfo=ISRAEL) + timedelta(days=value)
+        if isinstance(value, str):
+            try:
+                return datetime.strptime(value.strip(), "%d/%m/%Y").replace(tzinfo=ISRAEL)
+            except ValueError:
+                pass
+    return datetime.now(ISRAEL)
+
+
+def bot_completions(worksheet, snapshots):
+    rows = worksheet.get("D:Q", value_render_option="UNFORMATTED_VALUE")
+    if (not rows or len(rows[0]) < 13 or rows[0][1].strip() != "מס הזמנה נימבוס"
+            or rows[0][12].strip().lower() != "checkbox"):
+        raise RuntimeError("Unexpected bot order or checkbox column")
+    by_number = defaultdict(list)
+    for snapshot in snapshots:
+        by_number[order_key(snapshot["card"]["order_number"])].append(snapshot)
+
+    pending = {}
+    for row in rows[1:]:
+        if len(row) < 13 or str(row[12]).strip().lower() != "true":
+            continue
+        number = str(row[1]).strip().upper()
+        key = order_key(number)
+        if not key:
+            continue
+        matches = by_number.get(key, [])
+        if nimbus_forms.ORDER_NUMBER.fullmatch(number):
+            matches = [s for s in matches if s["card"]["order_number"] == number]
+        if len(matches) != 1:
+            continue
+        snapshot = matches[0]
+        card = snapshot["card"]
+        project = export_project_number(card)
+        sheet_project = str(row[0] or "").strip()
+        if sheet_project and project and sheet_project != project:
+            continue
+        stamp = completion_time(row)
+        created = nimbus_forms.date_sort_key(card.get("created_at"))
+        if created >= (stamp + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0).timestamp():
+            continue
+        done = {r["feature_key"] for r in snapshot.get("receipts") or []}
+        for feature_key, item in nimbus_features.feature_items(card.get("features")):
+            if nimbus_forms.sku_key(item) not in nimbus_features.SERVICES["bot"] or feature_key in done:
+                continue
+            pending.setdefault((snapshot["order_id"], feature_key), {
+                "order_id": snapshot["order_id"], "feature_key": feature_key,
+                "confirmed_at": stamp.isoformat(),
+            })
+    return list(pending.values())
+
+
+def sync_bot_completions(worksheet, snapshots, request):
+    receipts = bot_completions(worksheet, snapshots)
+    if receipts:
+        request("POST", nimbus_features.STATUS, json_body=receipts, prefer="resolution=ignore-duplicates")
+    return len(receipts)
+
+
 def sync_inbox(spreadsheet, worksheet, request, *, human=False):
-    cards = list(inbox_cards(request))
+    if human:
+        cards = list(inbox_cards(request))
+    else:
+        snapshots = list(bot_snapshots(request))
+        cards = [s["card"] for s in snapshots]
+        completed = sync_bot_completions(worksheet, snapshots, request)
     orders = service_orders(cards, HUMAN_SKUS if human else BOT_SKUS)
     added = append_missing(spreadsheet, worksheet, orders, human=human)
-    return {"scanned": len(cards), "matched": len(orders), "added": added}
+    result = {"scanned": len(cards), "matched": len(orders), "added": added}
+    if not human:
+        result["completed"] = completed
+    return result

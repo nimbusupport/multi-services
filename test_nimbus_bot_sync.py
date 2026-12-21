@@ -5,6 +5,44 @@ from services import nimbus_bot_sync as bot
 
 
 class BotSyncTests(unittest.TestCase):
+    def test_bot_checkbox_sync_only_completes_matching_pending_bot_features(self):
+        sheet, book, request = Mock(), Mock(), Mock()
+        header = ["", "מס הזמנה נימבוס"] + [""] * 10 + ["CheckBox"]
+        def row(number, checked=True, project="", date=46373):
+            return [project, number, "", "", "", date] + [""] * 6 + [checked]
+
+        def snapshot(number):
+            return {"order_id": number, "card": {
+                "order_number": "ORD-2026-" + number, "project_number": "45",
+                "created_at": "2026-12-06T12:00:00Z",
+                "features": [{"sku": "HOT-000515"}, {"sku": "HOT-000049"}],
+            }}
+
+        orders = [snapshot(str(n)) for n in range(96493, 96499)]
+        orders.append(snapshot("01313"))
+        orders.append({**snapshot("96498"), "order_id": "other"})
+        orders[2]["receipts"] = [{"feature_key": "HOT-000515:1"}]
+        request.return_value.json.return_value = orders
+        sheet.get.return_value = [
+            header, row("96493"), row(96493), row(96494, False), row(96495),
+            row(96496, project="12"), row(96497, date=46153), row(96498),
+            row(1313, "TRUE"), row(""), row("99999"), ["", "96494"],
+        ]
+        result = bot.sync_inbox(book, sheet, request)
+        self.assertEqual(result["completed"], 2)
+        self.assertEqual(request.call_args.args, ("POST", "nimbus_360_feature_status"))
+        self.assertEqual(request.call_args.kwargs["prefer"], "resolution=ignore-duplicates")
+        self.assertEqual(request.call_args.kwargs["json_body"], [
+            {"order_id": number, "feature_key": "HOT-000515:1", "confirmed_at": "2026-12-17T00:00:00+02:00"}
+            for number in ("96493", "01313")
+        ])
+        book.batch_update.assert_not_called()
+        for order in orders:
+            order["receipts"] = [{"feature_key": "HOT-000515:1"}]
+        request.reset_mock()
+        self.assertEqual(bot.sync_bot_completions(sheet, orders, request), 0)
+        request.assert_not_called()
+
     def test_human_service_sync(self):
         sheet = Mock(id=25, row_count=100)
         book = Mock()

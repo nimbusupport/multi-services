@@ -120,6 +120,22 @@ padding:10px 12px;
 border-radius:12px;
 background:rgba(255,255,255,.06);
 border:1px solid rgba(255,255,255,.1);
+transition:background-color .18s ease, border-color .18s ease;
+}
+
+.start-create-customer-row.is-last-copied{
+background:#dcfce7;
+border-color:#86efac;
+color:#14532d;
+}
+
+.start-create-customer-row.is-last-copied .start-create-customer-number{
+color:inherit;
+}
+
+.start-create-customer-row.is-last-copied .app-notice-inline-copy{
+background:#166534;
+color:#fff;
 }
 
 .start-create-customer-main{

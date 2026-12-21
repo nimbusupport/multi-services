@@ -644,16 +644,21 @@ function buildStartCreateNoticeHtml(selected){
 function showRingGroupNotice(selected){
   if(!selected.length) return;
   const message = buildCustomerFlowHeader(selected);
+  async function copyNumbers(notice, value, row){
+    await copyTextToClipboard(value);
+    notice.querySelector(".start-create-customer-row.is-last-copied")?.classList.remove("is-last-copied");
+    row?.classList.add("is-last-copied");
+    showAppSuccess("NumberCGRT copied");
+  }
+
   const numberCgrValues = selected.map(item => item.numbercgr).filter(Boolean);
   const actions = [];
 
   if(numberCgrValues.length){
     actions.push({
       label: "Copy NumberCGRT",
-      onClick: async () => {
-        await copyTextToClipboard(numberCgrValues.join("\n"));
-        showAppSuccess("NumberCGRT copied");
-      }
+      onClick: notice => copyNumbers(notice, numberCgrValues.join("\n"),
+        selected.length === 1 ? notice.querySelector(".start-create-customer-row") : null)
     });
   }
 
@@ -676,8 +681,11 @@ function showRingGroupNotice(selected){
           if(!value){
             return;
           }
-          await copyTextToClipboard(value);
-          showAppSuccess("NumberCGRT copied");
+          try{
+            await copyNumbers(notice, value, button.closest(".start-create-customer-row"));
+          }catch(error){
+            showAppNotice(formatErrorMessage(error), "error");
+          }
         });
       });
     }
