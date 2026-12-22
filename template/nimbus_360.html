@@ -6,7 +6,7 @@
   <title>Nimbus 360 Central</title>
   <link rel="icon" type="image/jpeg" href="/favicon/favicon.jpg">
   <link rel="stylesheet" href="{{ url_for('static', filename='nimbus_360.css') }}">
-  <script src="{{ url_for('static', filename='nimbus_360.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='nimbus_360.js', v='customer-columns-1') }}" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -113,16 +113,7 @@
 
       <div class="table-panel" id="customer-results" aria-busy="true">
         <table id="customer-table" aria-labelledby="customers-title" hidden>
-          <thead><tr>
-            <th scope="col">שם העסק</th>
-            <th scope="col">ח.פ</th>
-            <th scope="col">כתובת</th>
-            <th scope="col">דומיין</th>
-            <th scope="col">נוצר בתאריך</th>
-            <th scope="col">תואם בתאריך</th>
-            <th scope="col">סטטוס</th>
-            <th scope="col">טכנאי</th>
-          </tr></thead>
+          <thead></thead>
           <tbody id="customer-rows"></tbody>
           <tbody id="search-rows" hidden></tbody>
         </table>

@@ -447,10 +447,26 @@
     }
   }
 
-  function renderRow(customer) {
-    const row = document.createElement("tr");
-    const name = row.insertCell();
-    name.className = "business";
+  const customerColumns = [
+    ["שם העסק", renderBusiness],
+    ["ח.פ", customer => textNode("bdi", customer.business_id, "business-id")],
+    ["כתובת", customer => textNode("bdi", customer.address)],
+    ["דומיין", renderDomain],
+    ["נוצר בתאריך", customer => textNode("bdi", formattedDate(customer.created_at), "table-date")],
+    ["תואם בתאריך", customer => textNode("bdi", formattedDate(customer.scheduled_date), "table-date")],
+    ["סטטוס", customer => statusBadge(customer.status)],
+    ["טכנאי", customer => textNode("bdi", customer.technician_name)],
+  ];
+
+  const header = document.createElement("tr");
+  for (const [label] of customerColumns) {
+    const heading = textNode("th", label);
+    heading.scope = "col";
+    header.append(heading);
+  }
+  table.createTHead().replaceChildren(header);
+
+  function renderBusiness(customer, row) {
     const open = textNode("a", customer.business_name || "שם עסק לא זמין");
     open.href = main.dataset.customerUrl.replace("__ORDER__", encodeURIComponent(customer.order_number));
     open.dir = "auto";
@@ -459,24 +475,21 @@
         openedOrderNumber = customer.order_number;
       }
     });
-    name.append(open, textNode("bdi", customer.order_number, "order-id"));
     row.addEventListener("click", (event) => {
       if (!event.target.closest("a, button, form") && !window.getSelection()?.toString()) open.click();
     });
+    const content = document.createDocumentFragment();
+    content.append(open, textNode("bdi", customer.order_number, "order-id"));
+    return content;
+  }
 
-    const fields = [
-      ["ח.פ", textNode("bdi", customer.business_id, "business-id")],
-      ["כתובת", textNode("bdi", customer.address)],
-      ["דומיין", renderDomain(customer)],
-      ["נוצר בתאריך", textNode("bdi", formattedDate(customer.created_at), "table-date")],
-      ["תואם בתאריך", textNode("bdi", formattedDate(customer.scheduled_date), "table-date")],
-      ["סטטוס", statusBadge(customer.status)],
-      ["טכנאי", textNode("bdi", customer.technician_name)],
-    ];
-    for (const [label, value] of fields) {
+  function renderRow(customer) {
+    const row = document.createElement("tr");
+    for (const [label, render] of customerColumns) {
       const cell = row.insertCell();
-      cell.dataset.label = label;
-      cell.append(value);
+      if (render === renderBusiness) cell.className = "business";
+      else cell.dataset.label = label;
+      cell.append(render(customer, row));
     }
     return row;
   }
