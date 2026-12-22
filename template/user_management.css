@@ -914,3 +914,19 @@
     gap: 6px;
   }
 }
+
+.inline-pages { display:flex; flex-wrap:wrap; gap:5px; align-items:center; min-width:190px; }
+.inline-pages[aria-busy=true] { opacity:.55; }
+.inline-pages .user-pill { margin:0; gap:4px; padding-inline:9px 5px; }
+.remove-page,.add-page {
+  display:inline-grid; place-items:center; border-radius:50%; padding:0;
+  font:bold 18px/1 Arial,sans-serif; cursor:pointer;
+}
+.remove-page { border:0; color:#b32142; background:transparent; width:20px; height:20px; opacity:0; pointer-events:none; }
+.user-pill:hover .remove-page,.user-pill:focus-within .remove-page { opacity:1; pointer-events:auto; }
+.remove-page:hover,.remove-page:focus-visible { background:#ffdee5; }
+.add-page { position:relative; width:28px; height:28px; color:#075caa; background:#e9f7ff; border:1px dashed #468ecc; }
+.add-page select { position:absolute; inset:0; width:100%; height:100%; min-width:0; opacity:0; cursor:pointer; }
+.add-page:focus-within,.add-page:hover { outline:2px solid #3798dd; }
+@media (hover:none) { .remove-page { opacity:1; pointer-events:auto; } }
+@media (max-width:700px) { .inline-pages { min-width:0; } }

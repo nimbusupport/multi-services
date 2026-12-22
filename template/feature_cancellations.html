@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ביטול פיצ'רים</title>
+  <link rel="icon" type="image/jpeg" href="/favicon/favicon.jpg">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap">
+  <link rel="stylesheet" href="/home.css">
+  <link rel="stylesheet" href="/features_report.css?v=20261112-2">
+  <link rel="stylesheet" href="/feature_cancellations.css?v=20261222-3">
+</head>
+<body class="dashboard-page features-report-page">
+  {% set active_nav = "report" %}
+  {% include "_dashboard_top_nav.html" %}
+
+  <main class="features-report-wrap">
+    <section class="features-hero">
+      <div class="features-hero-copy">
+        <a class="dashboard-back-link" href="/dashboard-reports">
+          <i class="fa-solid fa-arrow-right"></i>
+          <span>חזרה לכרטיס הדוחות</span>
+        </a>
+        <p class="features-kicker">דוחות · שירותים</p>
+        <h1>ביטול פיצ'רים</h1>
+        <p class="features-subtitle">כל הביטולים לפי תאריך הביטול, סוג השירות והמת״ל שטיפל בהזמנה.</p>
+      </div>
+
+      <div class="features-hero-visual" aria-hidden="true">
+        <div class="hero-glow hero-glow-large"></div>
+        <div class="hero-glow hero-glow-small"></div>
+        <div class="hero-tags">
+          <span>SMS</span>
+          <span>Bot</span>
+          <span>F2M</span>
+          <span>Recordings</span>
+          <span>Storage</span>
+        </div>
+        <div class="hero-bars">
+          <span style="--bar-size: 42%"></span>
+          <span style="--bar-size: 61%"></span>
+          <span style="--bar-size: 52%"></span>
+          <span style="--bar-size: 76%"></span>
+          <span style="--bar-size: 68%"></span>
+          <span style="--bar-size: 88%"></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="surface toolbar-surface">
+      <label class="toolbar-export">חודש ביטול <select id="month"><option value="">כל החודשים</option></select></label>
+      <label class="toolbar-group">חיפוש <input type="search" id="query" placeholder="לקוח, הזמנה, פיצ׳ר או מת״ל"></label>
+      <div class="toolbar-actions">
+        <button class="toolbar-btn secondary" id="reset">איפוס</button>
+        <button class="toolbar-btn" id="reload"><i class="fa-solid fa-rotate"></i> רענון</button>
+      </div>
+    </section>
+    <p role="status" id="notice" class="inline-message">טוען את גיליון הביטולים…</p>
+    <div id="results" hidden>
+      <section class="kpi-grid" id="totals"></section>
+      <section class="report-main-grid cancel-ranks">
+        <article class="surface insights-surface"><h2>ביטולים לפי פיצ'ר</h2><div id="features"></div></article>
+        <article class="surface insights-surface"><h2>ביטולים לפי מת״ל</h2><p id="coverage" class="inline-message"></p><div id="agents"></div></article>
+      </section>
+      <section class="surface report-table-surface">
+        <div class="cancel-caption"><h2>רשימת ביטולים</h2><button id="clear-rank" class="toolbar-btn secondary" hidden></button></div>
+        <div class="cancel-scroll" tabindex="0"><table class="report-table"><thead></thead><tbody></tbody></table></div>
+        <div class="cancel-pages">
+          <button id="prev" class="toolbar-btn secondary">הקודם</button>
+          <span id="count" aria-live="polite"></span>
+          <button id="next" class="toolbar-btn secondary">הבא</button>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script src="/nav.js"></script>
+  <script src="/feature_cancellations.js?v=20261222-3"></script>
+</body>
+</html>

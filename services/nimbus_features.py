@@ -11,7 +11,7 @@ from services.nimbus_recording_sync import order_key
 STATUS = "nimbus_360_feature_status"
 DRAFTS = "nimbus_360_sms_drafts"
 SERVICES = {
-    "recording": forms.RECORDING_OPENING_SKUS | {"HOT-000568"},
+    "recording": forms.RECORDING_OPENING_SKUS,
     "bot": {"HOT-000055", "HOT-000515", "HOT-000549"},
     "human": {"HOT-000054"},
     "f2m": {"HOT-000048"},
@@ -55,6 +55,8 @@ def with_status(card, receipts):
         completed = (bool(item.get("sms_completed")) and pending.isdisjoint(keys)) or (
             bool(keys) and done.issuperset(keys)
         )
+        if export_sku := forms.recording_export_sku(item):
+            item = {**item, "recording_export_sku": export_sku}
         features.append({**item, "feature_key": key, "completed": completed})
     return {**card, "features": features}
 

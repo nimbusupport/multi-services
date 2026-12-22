@@ -29,7 +29,7 @@ def service_orders(cards, skus):
             continue
         project = export_project_number(card)
         mobile = mobile_number(card.get("phone")) or mobile_number(card.get("branch_phone"))
-        if not mobile or not re.fullmatch(r"[0-9]+", project) or not project.strip("0"):
+        if not mobile or not project:
             continue
         number = card["order_number"].rsplit("-", 1)[-1]
         key = order_key(number)
@@ -44,6 +44,7 @@ def service_orders(cards, skus):
             (card.get("project_manager") or {}).get("name"),
             export_order_date(card),
             (card.get("sales_agent") or {}).get("email"),
+            *([str(card["site_number"]).strip()] if card.get("site_number") and skus == BOT_SKUS else []),
         ]
     return orders
 
@@ -68,7 +69,7 @@ def bot_orders(cards):
     return service_orders(cards, BOT_SKUS)
 
 
-def append_missing(spreadsheet, worksheet, orders, *, human=False):
+def append_missing(spreadsheet, worksheet, orders, *, human=False, dry_run=False):
     if not orders:
         return 0
     rows = worksheet.get("A:R", value_render_option="FORMULA")
@@ -80,9 +81,19 @@ def append_missing(spreadsheet, worksheet, orders, *, human=False):
     existing = {order_key(row[4]) for row in rows[1:] if len(row) > 4}
     if any(len(row) > 4 and str(row[4]).startswith("=") for row in rows[1:]):
         existing.update(order_key(value) for value in worksheet.col_values(5)[1:])
+    if not human and any(key not in existing for key in orders):
+        cancelled = spreadsheet.worksheet("ביטולים").get("C:F")
+        if not cancelled or cancelled[0][1:4] != ["מס הזמנה נימבוס", "סטטוס", "מקור גיליון"]:
+            raise RuntimeError("Unexpected cancellations headers")
+        for row in cancelled[1:]:
+            if len(row) < 4 or row[3].strip() != "שירות מענה - בוט":
+                continue
+            key = order_key(row[1])
+            if key in orders and (not row[0].strip() or row[0].strip() == orders[key][3]):
+                existing.add(key)
     pending = [row for key, row in orders.items() if key not in existing]
-    if not pending:
-        return 0
+    if not pending or dry_run:
+        return len(pending)
     if human:
         # N/O contain preset checkboxes and timestamps. A populated row can follow
         # hundreds of blank rows, so find a free block without moving existing rows.
@@ -104,8 +115,12 @@ def append_missing(spreadsheet, worksheet, orders, *, human=False):
         }})
     requests.extend([
         update_cells(worksheet.id, start, 0, [row[:7] for row in pending]),
-        update_cells(worksheet.id, start, email_column, [row[7:] for row in pending]),
+        update_cells(worksheet.id, start, email_column, [row[7:8] for row in pending]),
     ])
+    if not human and any(len(row) > 8 for row in pending):
+        if len(rows[0]) < 18 or rows[0][17].strip() != "מספר אתר":
+            raise RuntimeError("Unexpected bot site column")
+        requests.append(update_cells(worksheet.id, start, 17, [row[8:9] for row in pending]))
     spreadsheet.batch_update({"requests": requests})
     return len(pending)
 

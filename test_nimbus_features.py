@@ -35,6 +35,9 @@ class NimbusFeaturesTest(unittest.TestCase):
         self.drafts = drafts.start()
         self.addCleanup(drafts.stop)
         self.addCleanup(sms.invalidate_sms_sheet_cache)
+        mirror = patch.object(sms, "mirror_sms_completion")
+        self.mirror = mirror.start()
+        self.addCleanup(mirror.stop)
 
     def test_did_and_eligibility(self):
         self.assertEqual([c["text"] for c in self.entries], ["שלום", "נוסח נוסף"])
@@ -53,49 +56,21 @@ class NimbusFeaturesTest(unittest.TestCase):
     @patch("app.supabase_ticketing_enabled", return_value=True)
     @patch("app.get_available_cgr_numbers", return_value=[{"number": "0772123456", "row": 312, "marked": True}])
     @patch("app.get_gspread_client")
-    def test_load_data_prefers_sheet_even_after_cached_nimbus_results(self, client, numbers, enabled, sent):
-        sheet = client.return_value.open_by_key.return_value.worksheet.return_value
-        header = [""] * 11
-        ready = ["עסק", "123", "", "", "09905", "", "", sms.STATUS_PENDING, "", "שלום", sms.K_REQUIRED_VALUE]
-        sheet.get_all_values.side_effect = [
-            [header], [header, ready], [header, [*ready[:7], sms.STATUS_DONE, *ready[8:]]]
-        ]
+    def test_sms_queue_is_nimbus_only_even_after_reload(self, client, numbers, enabled, sent):
         with sms.app.test_request_context("/load-data"):
             sms.session["logged_in"] = True
-            direct = sms.load_data().get_json()["customers"]
-            self.assertEqual([c["source"] for c in direct], ["nimbus", "nimbus"])
-            self.request.reset_mock()
-            customers = sms.load_data().get_json()["customers"]
-            self.assertEqual(self.request.call_args.args, ("GET", features.STATUS))
-            self.assertEqual(len(customers), 1)
-            self.assertEqual(customers[0]["sheet_row"], 2)
-            self.assertEqual(customers[0]["numbercgr"], "0772123456")
-            self.assertNotIn("order_id", customers[0])
-            self.request.reset_mock()
-            self.assertEqual(sms.load_data().get_json()["customers"], [])
-            self.assertEqual([c.args[1] for c in self.request.call_args_list],
-                             [features.inbox.TABLE, features.STATUS])
-
-    @patch("app.get_gspread_client")
-    def test_sheet_failure_does_not_trigger_nimbus(self, client):
-        client.side_effect = RuntimeError("Google Sheets unavailable")
-        with self.assertRaises(RuntimeError):
-            sms.get_pending_customers(refresh_sheet=True)
-        self.request.assert_not_called()
+            for _ in range(2):
+                customers = sms.load_data().get_json()["customers"]
+                self.assertEqual([c["source"] for c in customers], ["nimbus", "nimbus"])
+                self.assertEqual(customers[0]["numbercgr"], "0772123456")
+        client.assert_not_called()
 
     @patch("app.supabase_ticketing_enabled", return_value=True)
-    @patch("app.get_available_cgr_numbers", return_value=[])
-    @patch("app.get_gspread_client")
-    def test_ineligible_sheet_rows_do_not_block_nimbus(self, client, numbers, enabled):
-        sheet = client.return_value.open_by_key.return_value.worksheet.return_value
-        sheet.get_all_values.return_value = [
-            [""] * 11,
-            ["עסק", "", "", "", "", "", "", sms.STATUS_PENDING, "", "שלום", ""],
-            ["עסק", "", "", "", "", "", "", sms.STATUS_PENDING, "", "", sms.K_REQUIRED_VALUE],
-        ]
+    @patch("app.get_available_cgr_numbers", side_effect=RuntimeError("Google unavailable"))
+    def test_cgr_failure_does_not_hide_nimbus(self, numbers, enabled):
         customers = sms.get_pending_customers(use_cache=False)
         self.assertEqual([c["source"] for c in customers], ["nimbus", "nimbus"])
-        sheet.batch_update.assert_called_once()
+        self.assertTrue(all(not c["numbercgr"] for c in customers))
 
     def test_multiple_texts_require_all_confirmations(self):
         self.card["features"][0]["sms_texts"].append("נוסח שלישי")
@@ -210,6 +185,7 @@ class NimbusFeaturesTest(unittest.TestCase):
         selected = dict(self.customer, original_text=self.customer["text"], text="עריכה זמנית")
         result = self.call("/sms/status-done", sms.sms_status_done, [selected])
         self.assertEqual(result.get_json(), {"ok": True, "updated": 1})
+        self.mirror.assert_called_once_with([self.order_id])
         self.assertEqual(self.request.call_args.args, ("POST", features.STATUS))
         saved, = self.request.call_args.kwargs["json_body"]
         self.assertEqual(saved, {"order_id": self.order_id, "feature_key": self.customer["feature_key"],

@@ -18,7 +18,8 @@ BRANCH_KEY = "nimbus_recording_export_branch"
 
 def export_project_number(card):
     number = card.get("project_number")
-    return "" if number is None else str(number).strip()
+    value = "" if number is None else str(number).strip()
+    return value if value.isascii() and value.isdigit() and value.strip("0") else ""
 
 
 def export_order_date(card):
@@ -46,6 +47,8 @@ def build_row(card, sku):
         "",
         "",
         str(card.get("business_email") or ""),
+        "",
+        str(card.get("site_number") or "").strip(),
     ]
 
 
@@ -124,14 +127,14 @@ def missing_candidates(candidates, existing, branches):
     return pending
 
 
-def append_missing(spreadsheet, worksheet, candidates, known_branches):
+def append_missing(spreadsheet, worksheet, candidates, known_branches, *, dry_run=False):
     if not candidates:
         return 0
     existing, branches = studio_sheet_keys(worksheet, known_branches)
     for attempt in range(2):
         pending = missing_candidates(candidates, existing, branches)
-        if not pending:
-            return 0
+        if not pending or dry_run:
+            return len(pending)
         requests = [create_metadata(order_metadata_id(key), ORDER_KEY, key) for key in pending]
         requests.extend(create_metadata(branch_metadata_id(name), BRANCH_KEY, key) for key, (name, _) in pending.items())
         requests.append({"appendCells": {
@@ -165,7 +168,7 @@ def recording_candidates(cards):
         if not export_project_number(card):
             continue
         name = branch_key(card.get("branch_name"))
-        sku = next((item["recording_export_sku"] for item in card["features"] if item["recording_export_sku"]), None)
+        sku = next(filter(None, map(nimbus_forms.recording_export_sku, card["features"])), None)
         if name and sku:
             candidates.append((name, build_row(card, sku)))
     return candidates

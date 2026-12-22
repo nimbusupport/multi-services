@@ -94,11 +94,17 @@ class BotSyncTests(unittest.TestCase):
     def test_preserves_workflow_columns_and_skips_existing(self):
         sheet = Mock(id=12, row_count=100)
         book = Mock()
+        book.worksheet.return_value.get.return_value = [
+            ["מס פרויקט הוט","מס הזמנה נימבוס","סטטוס","מקור גיליון"],
+            ["45","55244","לא עונה 3","שירות מענה - בוט"],
+            ["","09906","לא מעוניין","SMS"],
+        ]
         header = [""] * 4 + ["מס הזמנה נימבוס"] + [""] * 5
         existing = [""] * 4 + [9905]
         empty = [""] * 15 + [False, 46000]
         sheet.get.return_value = [header, existing, empty, empty]
         orders = {"9905": [""] * 8, "9906": ["A", "B", "C", "", "09906", None, "G", "J"]}
+        orders["55244"] = ["A","B","C","45","55244",None,"G","J"]
         self.assertEqual(bot.append_missing(book, sheet, orders), 1)
         updates = [r["updateCells"] for r in book.batch_update.call_args.args[0]["requests"]]
         self.assertEqual([(r["start"]["rowIndex"], r["start"]["columnIndex"],

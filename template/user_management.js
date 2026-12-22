@@ -43,46 +43,8 @@ const pagesToggleButton = document.getElementById("pages-toggle-btn");
 const pagesPanel = document.getElementById("pages-panel");
 const pagesToggleSummary = document.getElementById("pages-toggle-summary");
 
-const PAGE_GROUPS = [
-  {
-    title: "כללי",
-    pages: [
-      { key: "home", label: "בית" },
-      { key: "configuration", label: "הגדרות" },
-      { key: "user_management", label: "ניהול משתמשים" },
-    ],
-  },
-  {
-    title: "שירותים",
-    pages: [
-      { key: "bot", label: "בוט" },
-      { key: "sms", label: "SMS" },
-      { key: "f2m", label: "F2M" },
-      { key: "recording_storage", label: "אחסון הקלטות" },
-      { key: "human_service", label: "מוקד אנושי" },
-      { key: "record", label: "הקלטות פתיח" },
-      { key: "portals", label: "פורטל שירותי ענן" },
-    ],
-  },
-  {
-    title: "דוחות",
-    pages: [
-      { key: "tickets_monthly_report", label: "\u05d3\u05d5\"\u05d7 \u05e7\u05e8\u05d9\u05d0\u05d5\u05ea \u05d7\u05d5\u05d3\u05e9\u05d9" },
-      { key: "features_report", label: "דוח פיצ'רים" },
-      { key: "features_status", label: "סטטוס פיצ'רים" },
-    ],
-  },
-  {
-    title: "קריאות שירות",
-    pages: [
-      { key: "support_tickets", label: "נימבוס" },
-      { key: "pais_tickets", label: "פיס" },
-      { key: "hot_tickets", label: "קריאות שירות הוט" },
-      { key: "nastia_tickets", label: "נסטיה" },
-    ],
-  },
-];
-
+const PAGE_GROUPS = JSON.parse(document.getElementById("permission-groups").textContent);
+const REPORT_KEYS = PAGE_GROUPS.find(group => group.key === "reports").pages.map(page => page.key);
 const PAGE_OPTIONS = PAGE_GROUPS.flatMap((group) => group.pages);
 const LANDING_LABELS = {
   "/home": "בית",
@@ -217,7 +179,7 @@ function canUseHomeDashboard(pageKeys) {
   if (hasAnyPage(pageKeys, ["bot", "sms", "f2m", "recording_storage", "human_service", "record"])) {
     groupCount += 1;
   }
-  if (hasAnyPage(pageKeys, ["tickets_monthly_report", "features_report", "features_status"])) {
+  if (hasAnyPage(pageKeys, REPORT_KEYS)) {
     groupCount += 1;
   }
   if (hasAnyPage(pageKeys, ["support_tickets", "pais_tickets", "hot_tickets", "nastia_tickets"])) {
@@ -250,7 +212,7 @@ function landingOptionsForSelection(pageKeys) {
     }
   }
 
-  if (hasAnyPage(selected, ["tickets_monthly_report", "features_report", "features_status"])) {
+  if (hasAnyPage(selected, REPORT_KEYS)) {
     pushOption("/dashboard-reports");
   }
   if (selected.has("sms")) pushOption("/sms");
@@ -440,6 +402,63 @@ function applyUserFilters(users) {
   });
 }
 
+const savingPermissions = new Set();
+
+function permissionControls(user) {
+  const keys = user.allowed_pages || [];
+  const editable = viewerCanWrite && !savingPermissions.has(user.id);
+  const pills = keys.map(key => {
+    const label = escapeHtml(pageLabel(key));
+    const remove = editable && keys.length > 1
+      ? `<button type="button" class="remove-page" data-page="${escapeHtml(key)}" aria-label="הסר הרשאה לעמוד ${label}" title="הסר הרשאה">×</button>`
+      : "";
+    return `<span class="user-pill">${label}${remove}</span>`;
+  });
+  const options = PAGE_OPTIONS.filter(p => !keys.includes(p.key) &&
+    !(p.key === "user_management" && user.role === "admin_no_user_management"));
+  if (editable && options.length) {
+    pills.push(`<label class="add-page" title="הוספת הרשאה">+
+      <select aria-label="הוספת הרשאה עבור ${escapeHtml(user.email)}">
+        <option value="" disabled selected>הוספת הרשאה</option>
+        ${options.map(p => `<option value="${escapeHtml(p.key)}">${escapeHtml(p.label)}</option>`).join("")}
+      </select></label>`);
+  }
+  return `<div class="inline-pages" data-user-id="${escapeHtml(user.id)}" aria-busy="${savingPermissions.has(user.id)}">${pills.join("") || "—"}</div>`;
+}
+
+async function changePermission(control, page, action) {
+  const id = control.closest(".inline-pages").dataset.userId;
+  const user = currentUsersById.get(id);
+  if (!viewerCanWrite || !user || !page || savingPermissions.has(id)) return;
+  savingPermissions.add(id);
+  renderUsers(currentUsers);
+  try {
+    const response = await fetch(`/user-management/${encodeURIComponent(id)}/permission`, {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({page, action, expected: [...user.allowed_pages].sort()})
+    });
+    const data = await readJson(response);
+    if (!response.ok || !data.ok) throw new Error(data.message || data.error || "שמירת ההרשאה נכשלה");
+    currentUsers = currentUsers.map(item => item.id === id ? data.user : item);
+    if (currentEditUserId === id) {
+      const pages = new Set(checkedPages());
+      if (action === "add") pages.add(page); else pages.delete(page);
+      setCheckedPages([...pages]);
+      renderLandingOptions(landingPageSelect.value);
+    }
+    setUsersMessage(`ההרשאות של ${user.email} עודכנו`, "success");
+  } catch (error) {
+    setUsersMessage(error.message, "error");
+  } finally {
+    savingPermissions.delete(id);
+    renderUsers(currentUsers);
+  }
+}
+
+usersTableBody.addEventListener("change", event => {
+  if (event.target.matches(".add-page select")) changePermission(event.target, event.target.value, "add");
+});
+
 function renderUsers(users) {
   const filteredUsers = applyUserFilters(users);
   currentUsersById = new Map((currentUsers || []).map((user) => [String(user.id), user]));
@@ -452,9 +471,7 @@ function renderUsers(users) {
   }
 
   usersTableBody.innerHTML = filteredUsers.map((user) => {
-    const pages = Array.isArray(user.allowed_pages) && user.allowed_pages.length
-      ? user.allowed_pages.map((page) => `<span class="user-pill">${escapeHtml(pageLabel(page))}</span>`).join("")
-      : "-";
+    const pages = permissionControls(user);
     const meta = statusMeta(user);
     const group = currentGroups.find((item) => (item.code || "") === (user.group_code || ""));
     const groupLabel = group ? (group.name || group.code) : (user.group_code || "-");
@@ -751,6 +768,8 @@ form.addEventListener("submit", async (event) => {
 });
 
 usersTableBody.addEventListener("click", async (event) => {
+  const remove = event.target.closest(".remove-page");
+  if (remove) return changePermission(remove, remove.dataset.page, "remove");
   const logButton = event.target.closest(".user-log-trigger");
   if (logButton) {
     openUserLog(currentUsersById.get(String(logButton.dataset.userId)));

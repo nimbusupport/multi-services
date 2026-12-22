@@ -1,5 +1,7 @@
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
 from jinja2 import Environment, FileSystemLoader
 
@@ -79,6 +81,77 @@ class NimbusOrderTests(unittest.TestCase):
              patch.object(nimbus_order_inbox, "save") as save:
             sync_nimbus_orders.sync(None)
         save.assert_not_called()
+
+    def test_scheduled_cursor_only_advances_after_verified_sync(self):
+        with TemporaryDirectory() as temp, patch.object(sync_nimbus_orders, "sync") as run:
+            directory = Path(temp)
+            checkpoint = directory / "nimbus_cursor.txt"
+            run.return_value = {"cursor": "25"}
+            sync_nimbus_orders.scheduled(None, directory, dry_run=True)
+            self.assertFalse(checkpoint.exists())
+            sync_nimbus_orders.scheduled(None, directory)
+            self.assertEqual(checkpoint.read_text(), "25")
+            run.side_effect = RuntimeError("failed")
+            with self.assertRaises(RuntimeError):
+                sync_nimbus_orders.scheduled(None, directory)
+            run.assert_called_with(None, "25", dry_run=False, with_sheets=False)
+            self.assertEqual(checkpoint.read_text(), "25")
+            self.assertIn("ERROR RuntimeError", (directory / "nimbus_sync.log").read_text())
+
+    def test_sheets_dry_run_and_repeat(self):
+        import app
+        header = [""] * 4 + ["מס הזמנה נימבוס"] + [""] * 6 + ["מייל מתל"]
+        studio = Mock(id=1)
+        studio.get.return_value = []
+        bot, human = Mock(id=2, row_count=200), Mock(id=3, row_count=200)
+        bot.get.return_value = human.get.return_value = [header]
+        book = Mock()
+        cancellations = Mock()
+        cancellations.get.return_value = [["מס פרויקט הוט","מס הזמנה נימבוס","סטטוס","מקור גיליון"]]
+        book.worksheet.side_effect = {"ביטולים": cancellations, app.RECORDING_OPENING_SHEET_NAME: studio,
+                                      app.BOT_SHEET_NAME: bot, app.HUMAN_SERVICE_SHEET_NAME: human}.get
+        card = dict(order_number="ORD-2026-00120", branch_name="Test", phone="0501234567",
+                    features=[{"sku": "HOT-000568"}], items=[{"sku": "HOT-000515"}, {"sku": "HOT-000054"}])
+        snapshot = {"card": card, "order_id": "1"}
+        preview = [{"order_id": "1", "card": dict(card, project_number="123")}]
+        expected = dict(studio=1, bot=1, human=1, sms={"orders": 0, "updated_cells": 0})
+        sms = patch("services.nimbus_sms_sheet.sync", return_value=expected["sms"])
+        sms.start()
+        self.addCleanup(sms.stop)
+        with patch.object(app, "get_gspread_client") as client, patch.object(nimbus_order_inbox, "page") as page:
+            client.return_value.open_by_key.return_value = book
+            page.return_value = ([snapshot], None)
+            self.assertEqual(sync_nimbus_orders.sync_feature_sheets(None, dry_run=True, preview=preview), expected)
+            card["project_number"] = "invalid"
+            self.assertEqual(sync_nimbus_orders.sync_feature_sheets(None), dict(expected, studio=0, bot=0, human=0))
+            book.batch_update.assert_not_called()
+            page.return_value = (preview, None)
+            self.assertEqual(sync_nimbus_orders.sync_feature_sheets(None), expected)
+            row = [""] * 4 + [120]
+            studio.get.return_value = [row]
+            bot.get.return_value = human.get.return_value = [header, row]
+            self.assertEqual(sync_nimbus_orders.sync_feature_sheets(None), dict(expected, studio=0, bot=0, human=0))
+            self.assertEqual(book.batch_update.call_count, 3)
+
+    def test_sheet_failure_keeps_cursor_for_retry(self):
+        with TemporaryDirectory() as temp, patch.object(sync_nimbus_orders, "read_page", return_value=([], "9", False)),              patch.object(sync_nimbus_orders, "revisions", return_value={}),              patch.object(sync_nimbus_orders, "sync_feature_sheets", side_effect=RuntimeError("sheet failed")):
+            directory = Path(temp)
+            checkpoint = directory / "nimbus_cursor.txt"
+            checkpoint.write_text("8")
+            with self.assertRaises(RuntimeError):
+                sync_nimbus_orders.scheduled(None, directory, with_sheets=True)
+            self.assertEqual(checkpoint.read_text(), "8")
+
+    def test_replay_skips_removed_orders_without_deleting(self):
+        key = self.record["order_id"]
+        payload = {"records": [dict(self.record, event="snapshot"), {"event": "removed", "order_id": key}],
+                   "has_more": False, "next_after": "12"}
+        with patch.object(nimbus_forms, "fetch_orders", return_value=payload), \
+             patch.object(sync_nimbus_orders, "revisions", return_value={}), \
+             patch.object(nimbus_order_inbox, "save") as save:
+            result = sync_nimbus_orders.sync(None)
+            self.assertEqual(result["cursor"], "12")
+            save.assert_not_called()
 
     def test_installation_date_uses_only_lifecycle_completion(self):
         assigned = "2026-12-20T20:03:42Z"

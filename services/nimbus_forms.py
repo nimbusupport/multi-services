@@ -37,7 +37,7 @@ SKU_FEATURES = {
     "HOT-000568": "הקלטת פתיח ללא מוזיקת רקע",
 }
 SMS_SKUS = {"HOT-000049", "HOT-000513"}
-RECORDING_OPENING_SKUS = {"HOT-000484", "HOT-000485", "HOT-000486", "HOT-000487"}
+RECORDING_OPENING_SKUS = {"HOT-000484", "HOT-000485", "HOT-000486", "HOT-000487", "HOT-000568"}
 INACTIVE_ASSIGNMENT_STATUSES = {"cancelled", "canceled", "rescheduled"}
 
 
@@ -197,7 +197,7 @@ def normalize_order(record, *, prefer_order_status=False):
     }
 
 
-def load_change_page(after):
+def load_change_page(after, *, allow_removed=False):
     payload = fetch_orders({"after": after, "limit": PAGE_SIZE}, changes=True)
     if not isinstance(payload, dict):
         raise FormsResponseError("Invalid change page")
@@ -218,6 +218,9 @@ def load_change_page(after):
         raise FormsResponseError("Invalid change cursor")
 
     for record in records:
+        if (allow_removed and isinstance(record, dict) and record.get("event") == "removed"
+                and isinstance(record.get("order_id"), str) and record["order_id"]):
+            continue
         if not isinstance(record, dict) or record.get("event") != "snapshot" or not isinstance(record.get("payload"), dict):
             raise FormsResponseError("Unrecognized order change event")
         order_id = record.get("order_id")
@@ -293,6 +296,7 @@ def customer_card_from_record(record, card=None):
     return {
         **card,
         "project_number": order.get("project_number"),
+        "site_number": order.get("site_number"),
         "business_email": customer.get("business_email"),
         "sales_agent": staff_contact(payload.get("sales_agent")),
         "project_manager": staff_contact(payload.get("project_manager")),
@@ -312,6 +316,12 @@ def customer_card_from_record(record, card=None):
 
 def sku_key(item):
     return str(item.get("sku") or "").strip().upper()
+
+
+def recording_export_sku(item):
+    # Saved snapshots can predate additions to the studio catalog.
+    key = sku_key(item)
+    return key if key in RECORDING_OPENING_SKUS else None
 
 
 def customer_card_items(payload):
@@ -388,7 +398,7 @@ def normalize_card_item(item):
         "feature": feature,
         "is_feature": key in SKU_FEATURES and key != "HOT-000007",
         "is_sms": key in SMS_SKUS,
-        "recording_export_sku": key if key in RECORDING_OPENING_SKUS else None,
+        "recording_export_sku": recording_export_sku(item),
         "sms_texts": [],
         "quantity": item.get("quantity"),
     }

@@ -2,6 +2,24 @@ import unittest
 from unittest.mock import Mock, patch
 
 import app as application
+from services import nimbus_features, nimbus_forms, nimbus_recording_sync as studio
+
+
+class StudioExportTests(unittest.TestCase):
+    def test_568_is_exportable_on_new_and_previous_cards_only_with_project(self):
+        item = nimbus_forms.normalize_card_item({"sku": "HOT-000568"})
+        self.assertEqual(item["recording_export_sku"], "HOT-000568")
+        card = {"order_number": "ORD-2026-00120", "branch_name": "Branch",
+                "features": [{**item, "recording_export_sku": None}]}
+        feature, = nimbus_features.with_status(card, [])["features"]
+        self.assertEqual(feature["recording_export_sku"], "HOT-000568")
+        for project in (None, "", " ", 0, "000"):
+            self.assertEqual(studio.recording_candidates([{**card, "project_number": project}]), [])
+        candidates = studio.recording_candidates([{**card, "project_number": "456"}])
+        (_, row), = candidates
+        self.assertEqual((row[3], row[4], row[7]), ("456", "00120", "ללא מוזיקת רקע"))
+        self.assertEqual(studio.missing_candidates(candidates, {"120"}, set()), {})
+        self.assertEqual(studio.missing_candidates(candidates, set(), {"branch"}), {})
 
 
 class CustomerRecordingTests(unittest.TestCase):

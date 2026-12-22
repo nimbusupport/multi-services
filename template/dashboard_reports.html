@@ -30,78 +30,29 @@
     </section>
 
     <section class="card-grid">
-      {% if can_access_tickets_monthly_report %}
-      <article class="service-card theme-ticket-report">
+      {% for card in reports %}
+      <article class="service-card theme-{{ card.theme }}">
         <div class="card-hero">
-          <div class="card-icon"><i class="fa-solid fa-chart-line"></i></div>
+          <div class="card-icon"><i class="fa-solid fa-{{ card.icon }}"></i></div>
         </div>
         <div class="card-body">
-          <div class="card-topline">
-            <span class="badge report">קריאות</span>
-          </div>
-          <h2>דו"ח קריאות חודשי</h2>
-          <a class="connect-btn" href="/tickets-monthly-report">פתח דו"ח</a>
+          <div class="card-topline"><span class="badge report">{{ card.badge }}</span></div>
+          <h2>{{ card.label }}</h2>
+          <a class="connect-btn" href="{{ card.path }}">{{ card.cta }}</a>
           <div class="active-users">
-            <span class="portal-pill">נימבוס</span>
-            <span class="portal-pill">מפעל הפיס</span>
-            <span class="portal-pill">הוט</span>
+            {% for pill in card.pills %}
+            <span class="portal-pill">{{ pill }}</span>
+            {% else %}
+            <span class="active-user-empty">{{ card.description }}</span>
+            {% endfor %}
           </div>
           <div class="meter-row">
-            <span>השוואת חודשים</span>
-            <span>תיאומי טכנאים</span>
+            {% for detail in card.details %}<span>{{ detail }}</span>{% endfor %}
           </div>
           <div class="meter"><div style="width: 100%"></div></div>
         </div>
       </article>
-      {% endif %}
-
-      {% if can_access_features_report %}
-      <article class="service-card theme-report">
-        <div class="card-hero">
-          <div class="card-icon"><i class="fa-solid fa-chart-simple"></i></div>
-        </div>
-        <div class="card-body">
-          <div class="card-topline">
-            <span class="badge report">דוחות</span>
-          </div>
-          <h2>דוח פיצ'רים</h2>
-          <a class="connect-btn" href="/features-report">פתח דוח</a>
-          <div class="active-users">
-            <span class="active-user-empty">מונה חודשי ואפשרויות ייצוא</span>
-          </div>
-          <div class="meter-row">
-            <span>CSV / PDF</span>
-            <span>כל השירותים</span>
-          </div>
-          <div class="meter"><div style="width: 100%"></div></div>
-        </div>
-      </article>
-      {% endif %}
-
-      {% if can_access_features_status %}
-      <article class="service-card theme-lookup">
-        <div class="card-hero">
-          <div class="card-icon"><i class="fa-solid fa-magnifying-glass-chart"></i></div>
-        </div>
-        <div class="card-body">
-          <div class="card-topline">
-            <span class="badge report">חיפוש</span>
-          </div>
-          <h2>סטטוס פיצ'רים</h2>
-          <a class="connect-btn" href="/features-status">פתח חיפוש</a>
-          <div class="active-users">
-            <span class="active-user-empty">חיפוש לקוח מהיר בכל הגיליונות</span>
-          </div>
-          <div class="meter-row">
-            <span>עמוד ישיר</span>
-            <span>כל הגיליונות</span>
-          </div>
-          <div class="meter"><div style="width: 100%"></div></div>
-        </div>
-      </article>
-      {% endif %}
-
-      {% if reports_count == 0 %}
+      {% else %}
       <article class="service-card theme-report">
         <div class="card-body">
           <h2>אין דוחות זמינים</h2>
@@ -110,7 +61,7 @@
           </div>
         </div>
       </article>
-      {% endif %}
+      {% endfor %}
     </section>
   </main>
 

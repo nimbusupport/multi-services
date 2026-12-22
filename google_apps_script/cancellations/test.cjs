@@ -1,0 +1,135 @@
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const script = fs.readFileSync(__dirname+"/Code.gs","utf8");
+const calls = [], sent = [], props = new Map();
+const tab = new Proxy({}, {get: (_, key) => (...args) => {
+  if (key === "getMaxRows") return 1000;
+  if (key === "setValues") calls.push(args[0]);
+  return tab;
+}});
+let day = "2026-12-20", hour = "06";
+const ctx = vm.createContext({
+  console,
+  Utilities:{formatDate:(_,tz,fmt)=>{assert.equal(tz,"Asia/Jerusalem");return fmt==="HH" ? hour : day;}},
+  LockService:{getDocumentLock:()=>({tryLock:()=>true,waitLock(){},releaseLock(){}})},
+  PropertiesService:{getDocumentProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})},
+  DriveApp:{getFileById:()=>({setTrashed(){}})},
+  MailApp:{sendEmail:opts=>sent.push(opts)},
+  ScriptApp:{getOAuthToken:()=>"mock"},
+  UrlFetchApp:{fetch:()=>({getBlob:()=>({setName:name=>name})})},
+  SpreadsheetApp:{flush(){},create:()=>({getSheets:()=>[tab],getId:()=>"test"})}
+});
+vm.runInContext(script,ctx);
+ctx.SpreadsheetApp.getActiveSpreadsheet=()=>({getSheetByName:name=>{
+  assert.equal(name,"Nimbus_SalesAgents");
+  return {getDataRange:()=>({getDisplayValues:()=>[
+    ["מס הזמנה נימבוס","מס פרויקט הוט",'מת"ל'],
+    ["ORD-2026-00123","123","שם בדיקה"],
+    ["ORD-2026-00124","124","א"],
+    ["ORD-2025-00124","125","ב"]
+  ]})};
+}});
+const headers={"מס הזמנה נימבוס":1,"מס פרויקט הוט":2,"מייל מתל":3};
+assert.equal(ctx.cancellationAgent_("SMS",headers,["123","123"]), "שם בדיקה");
+assert.equal(ctx.cancellationAgent_("SMS",headers,["123","999","other@example.com"]), "other@example.com");
+assert.equal(ctx.cancellationAgent_("SMS",headers,["124","","other@example.com"]), "other@example.com");
+assert.equal(ctx.cancellationAgent_("SMS",headers,["ORD-2025-00124",""]), "ב");
+const botHeaders = {'מייל מתל':2,'מייל עבור השירות':1};
+assert.equal(ctx.cancellationAgent_("SMS",{'מת"ל':1},["שם מת״ל"]), "שם מת״ל");
+assert.equal(ctx.cancellationAgent_("שירות מענה - בוט",botHeaders,["bot@example.com",""]), "bot@example.com");
+assert.equal(ctx.cancellationAgent_("שירות מענה - בוט",botHeaders,["bot@example.com","sales@example.com"]), "sales@example.com");
+assert.equal(ctx.cancellationAgent_("SMS",botHeaders,["bot@example.com",""]), "");
+const row = ["Customer","0005","0501234567","123","00123","","06/12/2026","ממתין","","","","","","","0055","","",""];
+const today = ctx.nimbusDay_(day);
+assert(ctx.smsDue_(row,today));
+for(const [index,value] of [[6,"07/12/2026"],[6,"31/02/2026"],[6,""],[9,"text"],[7,"בוצע"],[8,"01/12/2026"],[4,""]]){
+  const sample=row.slice();sample[index]=value;
+  assert(!ctx.smsDue_(sample,today));
+}
+const cancelRows = [vm.runInContext("CANCEL_HEADERS",ctx)];
+const source=[Array(18).fill(""),row.slice()];
+source[0][12]="מייל מתל";
+source[0][4]="מס הזמנה נימבוס";
+source[0][3]="מס פרויקט הוט";
+source[1][12]="agent@example.com";
+const cancel={
+  getLastRow:()=>cancelRows.length,getMaxRows:()=>100,
+  getDataRange:()=>({getDisplayValues:()=>cancelRows}),
+  getRange:(i,col,len,width)=>({
+    getDisplayValues:()=>cancelRows.slice(i-1,i-1+len).map(r=>r.slice(0,width).map(String)),
+    setNumberFormat(){},setValues:([r])=>cancelRows.push(r)
+  })
+};
+ctx.nimbusSheets_=()=>({sms:{
+  getDataRange:()=>({getValues:()=>source}),
+  getRange:i=>({getValues:()=>[source[i-1]],getDisplayValues:()=>[source[i-1]]}),
+  deleteRow:i=>source.splice(i-1,1)
+},cancel});
+assert.equal(ctx.sweepSms_(true).moved,1);
+assert.equal(source.length,2);
+assert.equal(ctx.sweepSms_(false).moved,1);
+assert.equal(source.length,1);
+assert.equal(cancelRows[1][3],"00123");
+assert.equal(cancelRows[1][4],"לא הועבר נוסח");
+assert.equal(cancelRows[1][12],"0055");
+assert.equal(cancelRows[0][13],'מת"ל');
+assert.equal(cancelRows[1][13],"שם בדיקה");
+source.push(row);
+assert.equal(ctx.sweepSms_(false).moved,0);
+assert.equal(cancelRows.length,2);
+ctx.SpreadsheetApp.getActiveSpreadsheet=()=>({getSheetByName:name=>{
+  assert.equal(name,"ביטולים");return cancel;
+}});
+ctx.nimbusWeeklyReport();
+assert.equal(sent.length,0);
+hour="07";
+ctx.nimbusWeeklyReport();
+ctx.nimbusWeeklyReport();
+assert.equal(sent.length,1);
+assert.equal(sent[0].to,"Ayelet.Potash@hot.net.il");
+assert(sent[0].attachments[0].endsWith(".xlsx"));
+assert.equal(calls[0].length,2);
+assert.equal(calls[0][1][13],"שם בדיקה");
+day="2026-12-21";
+ctx.nimbusWeeklyReport();
+assert.equal(sent.length,1);
+console.log("SMS sweep and weekly report tests passed");
+
+const botName="שירות מענה - בוט";
+assert(ctx.isBotNoAnswer_(botName, " לא עונה 3 "));
+assert(!ctx.isBotNoAnswer_(botName, "לא עונה 2"));
+assert(!ctx.isBotNoAnswer_("שירות מענה - אנושי", "לא עונה 3"));
+const botData=[
+  ["שם הלקוח","חפ לקוח","נייד איש קשר","מס פרויקט הוט","מס הזמנה נימבוס","","","סטטוס ","מייל מתל","מספר אתר"],
+  ["לקוח","001","050","45","00123","","","לא עונה 3 ","בדיקה","003"],
+  ["לקוח","002","050","46","00124","","","לא עונה 2","","004"]
+];
+const botSheet={
+  getName:()=>botName,getLastRow:()=>botData.length,getSheetId:()=>1,
+  getLastColumn:()=>10,deleteRow:i=>botData.splice(i-1,1),
+  getRange:(i,col,len,width)=>{
+    const read=()=>botData.slice(i-1,i-1+len).map(r=>r.slice(col-1,col-1+width));
+    return {getValues:read,getDisplayValues:read};
+  }
+};
+ctx.readSettings_=()=>({STATUS_CANCEL_IMMEDIATE:[]});
+ctx.ensureCancelSheet_=()=>cancel;
+ctx.writeLog_=()=>{};
+ctx.PropertiesService.getDocumentProperties=()=>({getProperty:()=>null,setProperty(){},deleteProperty(){}});
+const getRange=cancel.getRange;
+cancel.getRange=(i,col,len,width)=>col===3 ?
+  {getDisplayValues:()=>cancelRows.slice(i-1,i-1+len).map(r=>r.slice(2,6))}:getRange(i,col,len,width);
+const botOriginal=botData[1];
+ctx.sweepBotNoAnswer_(botSheet);
+assert.equal(botData.length,2);
+assert.equal(cancelRows.length,3);
+assert.equal(cancelRows[2][4],"לא עונה 3");
+assert.equal(cancelRows[2][5],botName);
+assert.equal(cancelRows[2][6],"לא עונה 3");
+assert.equal(cancelRows[2][12],"003");
+assert.equal(cancelRows[2][13],"בדיקה");
+botData.push(botOriginal);
+ctx.sweepBotNoAnswer_(botSheet);
+assert.equal(cancelRows.length,3);
+console.log("Bot cancellation tests passed");

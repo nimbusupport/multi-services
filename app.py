@@ -41,7 +41,7 @@ from googleapiclient.http import MediaIoBaseDownload
 from dotenv import load_dotenv
 from flask import session, redirect, url_for
 from services import nimbus_bot_sync, nimbus_features, nimbus_forms, nimbus_order_inbox, nimbus_recording_sync
-from services import nimbus_recordings, nimbus_reports, sms_lookup
+from services import nimbus_recordings, nimbus_reports, nimbus_sms_sheet, sms_lookup
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -362,25 +362,53 @@ SUPPORT_DELIVERY_OPTIONS = ["ביקור טכנאי בתשלום", "ביקור ל
 SUPPORT_CUSTOMER_TYPES = ["לקוח נימבוס", "לקוח הוט"]
 VISIT_SLOT_START_HOUR = 9
 VISIT_SLOT_END_HOUR = 18
-FULL_ACCESS_PAGES = {
-    "home",
-    "portals",
-    "configuration",
-    "sms",
-    "bot",
-    "f2m",
-    "recording_storage",
-    "human_service",
-    "record",
-    "tickets_monthly_report",
-    "features_report",
-    "features_status",
-    "user_management",
-    "support_tickets",
-    "pais_tickets",
-    "hot_tickets",
-    "nastia_tickets",
-}
+REPORT_CARDS = [
+    {
+        "key": "tickets_monthly_report", "label": "דו\"ח קריאות חודשי", "path": "/tickets-monthly-report",
+        "theme": "ticket-report", "icon": "chart-line", "badge": "קריאות", "cta": "פתח דו\"ח",
+        "pills": ["נימבוס", "מפעל הפיס", "הוט"], "description": "", "details": ["השוואת חודשים", "תיאומי טכנאים"],
+    },
+    {
+        "key": "features_report", "label": "דוח פיצ'רים", "path": "/features-report",
+        "theme": "report", "icon": "chart-simple", "badge": "דוחות", "cta": "פתח דוח",
+        "pills": [], "description": "מונה חודשי ואפשרויות ייצוא", "details": ["CSV / PDF", "כל השירותים"],
+    },
+    {
+        "key": "features_status", "label": "סטטוס פיצ'רים", "path": "/features-status",
+        "theme": "lookup", "icon": "magnifying-glass-chart", "badge": "חיפוש", "cta": "פתח חיפוש",
+        "pills": [], "description": "חיפוש לקוח מהיר בכל הגיליונות", "details": ["עמוד ישיר", "כל הגיליונות"],
+    },
+    {
+        "key": "feature_cancellations", "label": "ביטול פיצ'רים", "path": "/feature-cancellations",
+        "theme": "report", "icon": "file-circle-xmark", "badge": "דוחות", "cta": "פתח דוח",
+        "pills": [], "description": "ביטולים לפי פיצ'ר ומת״ל", "details": ["סינון לפי חודש", "כל השירותים"],
+    },
+]
+PAGE_GROUPS = [
+    {"key": "general", "title": "כללי", "pages": [
+        {"key": "home", "label": "בית"},
+        {"key": "configuration", "label": "הגדרות"},
+        {"key": "user_management", "label": "ניהול משתמשים"},
+    ]},
+    {"key": "services", "title": "שירותים", "pages": [
+        {"key": "bot", "label": "בוט"},
+        {"key": "sms", "label": "SMS"},
+        {"key": "f2m", "label": "F2M"},
+        {"key": "recording_storage", "label": "אחסון הקלטות"},
+        {"key": "human_service", "label": "מוקד אנושי"},
+        {"key": "record", "label": "הקלטות פתיח"},
+        {"key": "portals", "label": "פורטל שירותי ענן"},
+    ]},
+    {"key": "reports", "title": "דוחות", "pages": REPORT_CARDS},
+    {"key": "tickets", "title": "קריאות שירות", "pages": [
+        {"key": "support_tickets", "label": "נימבוס"},
+        {"key": "pais_tickets", "label": "פיס"},
+        {"key": "hot_tickets", "label": "קריאות שירות הוט"},
+        {"key": "nastia_tickets", "label": "נסטיה"},
+    ]},
+]
+FULL_ACCESS_PAGES = {page["key"] for group in PAGE_GROUPS for page in group["pages"]}
+REPORT_ALLOWED_PAGES = {page["key"] for page in REPORT_CARDS}
 LEGACY_ALLOWED_PAGE_ALIASES = {
     "storage": "recording_storage",
     "cloud": "human_service",
@@ -388,7 +416,6 @@ LEGACY_ALLOWED_PAGE_ALIASES = {
     "reports": "nastia_tickets",
     "hot": "hot_tickets",
 }
-REPORT_ALLOWED_PAGES = {"tickets_monthly_report", "features_report", "features_status"}
 TICKETS_ONLY_ALLOWED_PAGES = {"support_tickets", "pais_tickets", "hot_tickets", "nastia_tickets"}
 ACCESS_LEVEL_READ_ONLY = "read_only"
 ACCESS_LEVEL_READ_WRITE = "read_write"
@@ -1504,6 +1531,8 @@ def first_allowed_route():
         return url_for("features_status_page")
     if "features_report" in allowed:
         return url_for("features_report_page")
+    if "feature_cancellations" in allowed:
+        return url_for("feature_cancellations_page")
     if "support_tickets" in allowed:
         return url_for("support_tickets_page")
     if "pais_tickets" in allowed:
@@ -1535,6 +1564,7 @@ def inject_navigation_permissions():
         "nav_can_access_tickets": bool(allowed.intersection(TICKETS_ONLY_ALLOWED_PAGES)),
         "nav_tickets_route": first_ticket_route(allowed) if ticket_keys else url_for("support_tickets_page"),
         "nav_tickets_label": ticket_labels.get(single_ticket_key, "קריאות"),
+        "nav_report_labels": [p["label"] for p in REPORT_CARDS if p["key"] in allowed],
         "nav_can_access_reports": bool(allowed.intersection(REPORT_ALLOWED_PAGES)),
         "nav_can_access_recordings": "record" in allowed,
         "nav_can_access_human_service": "human_service" in allowed,
@@ -1629,8 +1659,9 @@ def route_page_key(path):
         return "hot_tickets"
     if normalized_path.startswith("/nastia-tickets"):
         return "nastia_tickets"
-    if normalized_path.startswith("/tickets-monthly-report"):
-        return "tickets_monthly_report"
+    for card in REPORT_CARDS:
+        if normalized_path.startswith(card["path"]):
+            return card["key"]
     if normalized_path == "/dashboard-reports":
         return "dashboard_reports"
     if normalized_path == "/portals":
@@ -1658,10 +1689,6 @@ def route_page_key(path):
         return "human_service"
     if normalized_path.startswith("/record"):
         return "record"
-    if normalized_path.startswith("/features-report"):
-        return "features_report"
-    if normalized_path.startswith("/features-status"):
-        return "features_status"
     if normalized_path.startswith("/user-management"):
         return "user_management"
     return None
@@ -6743,109 +6770,44 @@ def get_domain_from_crm(crmordernumber):
 
 def get_pending_customers(use_cache=True, allow_stale_on_error=True, *, refresh_sheet=False,
                           unallocated=None, drafts=None):
-    """
-    Prefer sheet rows with H == ממתין, K == לקוח הותקן and nonempty SMS text.
-    Fall back to Nimbus only after a successful sheet read with no eligible rows.
-    Also includes:
-      - idnumber (hidden)
-      - numbercgr from sheet חיפ_סמס (only rows where column C empty)
-      - cgr_row (for updates on export)
-      - cgr_marked (green/yellow indicator from column B)
-    """
+    """Provision only from Nimbus. The CGR allocation sheet remains independent."""
+    if use_cache and not refresh_sheet:
+        cached = cache_get(SMS_PENDING_CACHE)
+        if cached is not None:
+            return cached
+    if not supabase_ticketing_enabled():
+        return []
+    if unallocated is None:
+        unallocated = []
+    if drafts is None:
+        drafts = nimbus_features.list_drafts(_supabase_request)
+    entries = nimbus_features.pending_sms(_supabase_request, set())
+    pending = nimbus_features.active_customers(entries, drafts)
+
+    # Keep confirmed numbers reserved until CGR allocation is saved.
+    outstanding = _supabase_request("GET", nimbus_features.STATUS, params={
+        "select": "order_id,feature_key,numbercgr", "cgr_saved": "eq.false",
+        "numbercgr": "not.is.null",
+    }).json()
+    unallocated.extend({**row, "source": "nimbus"} for row in outstanding if row.get("numbercgr"))
+
     try:
-        if use_cache and not refresh_sheet:
-            cached_pending = cache_get(SMS_PENDING_CACHE)
-            if cached_pending is not None:
-                return cached_pending
-
-        client = get_gspread_client()
-        ws = client.open_by_key(SPREADSHEET_ID).worksheet(SHEET_NAME)
-
-        data = ws.get_all_values()
-        rows = data[1:]
-        pending = []
-        missing_text_rows = []
-        sheet_orders = set()
-
-        for i, row in enumerate(rows, start=2):
-            status = row[COL_STATUS - 1].strip() if len(row) >= COL_STATUS else ""
-            k_value = row[COL_K - 1].strip() if len(row) >= COL_K else ""
-            order = nimbus_recording_sync.order_key(row[4]) if len(row) > 4 else None
-            if order and is_done_status(status):
-                sheet_orders.add(order)
-
-            if status != STATUS_PENDING or k_value != K_REQUIRED_VALUE:
-                continue
-
-            name = row[COL_NAME - 1].strip() if len(row) >= COL_NAME else ""
-            idnumber = row[COL_IDNUMBER - 1].strip() if len(row) >= COL_IDNUMBER else ""
-            sms_text = row[COL_SMS_TEXT - 1].strip() if len(row) >= COL_SMS_TEXT else ""
-
-            if not sms_text:
-                missing_text_rows.append(i)
-                continue
-
-            pending.append({
-                "sheet_row": i,
-                "order_number": row[4].strip() if order else "",
-                "name": name,
-                "idnumber": idnumber,
-                "text": sms_text,
-                "status": status
-            })
-
-        if missing_text_rows:
-            try:
-                ws.batch_update([
-                    {
-                        "range": gspread.utils.rowcol_to_a1(row_number, COL_STATUS),
-                        "values": [[STATUS_NO_SMS_TEXT]],
-                    }
-                    for row_number in missing_text_rows
-                ])
-            except Exception as exc:
-                print(f"SMS missing-text status update warning: {exc}")
-
-        if unallocated is None:
-            unallocated = []
-        if drafts is None:
-            drafts = nimbus_features.list_drafts(_supabase_request) if supabase_ticketing_enabled() else []
-        pending = nimbus_features.active_customers(pending, drafts)
-        if not pending and supabase_ticketing_enabled():
-            entries = nimbus_features.pending_sms(_supabase_request, sheet_orders)
-            pending = nimbus_features.active_customers(entries, drafts)
-
-        if supabase_ticketing_enabled():
-            # Keep confirmed numbers reserved even while sheet orders take priority.
-            outstanding = _supabase_request("GET", nimbus_features.STATUS, params={
-                "select": "order_id,feature_key,numbercgr", "cgr_saved": "eq.false",
-                "numbercgr": "not.is.null",
-            }).json()
-            unallocated.extend({**row, "source": "nimbus"} for row in outstanding if row.get("numbercgr"))
-
-        try:
-            if pending:
-                free_numbers = get_available_cgr_numbers(use_cache=use_cache, allow_stale_on_error=allow_stale_on_error)
-                held = {c["numbercgr"] for c in unallocated}
-                available = iter(n for n in free_numbers if n["number"] not in held)
-                for cust in pending:
-                    allocation = next(available, {})
-                    cust["numbercgr"] = allocation.get("number", "")
-                    cust["cgr_row"] = allocation.get("row")
-                    cust["cgr_marked"] = allocation.get("marked", False)
-        except Exception:
+        if pending:
+            free_numbers = get_available_cgr_numbers(use_cache=use_cache, allow_stale_on_error=allow_stale_on_error)
+            held = {c["numbercgr"] for c in unallocated}
+            available = iter(n for n in free_numbers if n["number"] not in held)
             for cust in pending:
-                cust["numbercgr"] = ""
-                cust["cgr_row"] = None
-                cust["cgr_marked"] = False
+                allocation = next(available, {})
+                cust["numbercgr"] = allocation.get("number", "")
+                cust["cgr_row"] = allocation.get("row")
+                cust["cgr_marked"] = allocation.get("marked", False)
+    except Exception:
+        for cust in pending:
+            cust["numbercgr"] = ""
+            cust["cgr_row"] = None
+            cust["cgr_marked"] = False
 
-        return cache_set(SMS_PENDING_CACHE, pending, SMS_PENDING_CACHE_TTL_SECONDS) if use_cache else pending
-    except Exception as exc:
-        if use_cache and allow_stale_on_error and is_google_sheets_quota_error(exc):
-            stale_pending = SMS_PENDING_CACHE.get("value")
-            if stale_pending and all(c.get("sheet_row") for c in stale_pending):
-                return nimbus_features.active_customers(cache_clone(stale_pending), drafts or [])
-        raise
+    return cache_set(SMS_PENDING_CACHE, pending, SMS_PENDING_CACHE_TTL_SECONDS) if use_cache else pending
 
 
 def get_available_cgr_numbers(limit=None, use_cache=True, allow_stale_on_error=True):
@@ -8367,6 +8329,21 @@ def nimbus_answering_sync_cron(human):
     return jsonify({"ok": True, **result})
 
 
+@app.get("/api/cron/nimbus-sms-sync")
+def nimbus_sms_sync_cron():
+    response = nimbus_nightly_sync_guard()
+    if response is not None:
+        return response
+    try:
+        book = get_gspread_client().open_by_key(SPREADSHEET_ID)
+        result = nimbus_sms_sheet.sync(book, nimbus_sms_sheet.snapshots(_supabase_request), refresh_agents=True)
+        invalidate_feature_report_cache()
+        return jsonify(ok=True, **result)
+    except Exception as exc:
+        app.logger.warning("Nightly SMS export failed (%s)", type(exc).__name__)
+        return api_error("SMS export failed", 502, "sms_export_failed")
+
+
 @app.get("/api/cron/nimbus-recording-sync")
 def nimbus_recording_sync_cron():
     response = nimbus_nightly_sync_guard()
@@ -8473,10 +8450,7 @@ def dashboard_reports_page():
         "dashboard_reports.html",
         current_user=session.get("username", ""),
         can_access_home=can_access_home_dashboard(),
-        can_access_tickets_monthly_report="tickets_monthly_report" in allowed_pages,
-        can_access_features_report="features_report" in allowed_pages,
-        can_access_features_status="features_status" in allowed_pages,
-        reports_count=len(allowed_pages.intersection(REPORT_ALLOWED_PAGES)),
+        reports=[card for card in REPORT_CARDS if card["key"] in allowed_pages],
     )
 
 
@@ -8486,7 +8460,7 @@ def user_management_page():
         return redirect(url_for("login"))
     if not support_user_can_manage_users():
         return redirect(first_allowed_route())
-    return render_template("user_management.html", current_user=session.get("username", ""))
+    return render_template("user_management.html", page_groups=PAGE_GROUPS, current_user=session.get("username", ""))
 
 
 @app.route("/user-management-data")
@@ -8582,6 +8556,51 @@ def user_management_resend_invite(user_id):
     return jsonify({"ok": True, **result})
 
 
+
+
+@app.post("/user-management/<user_id>/permission")
+def change_user_permission(user_id):
+    if not (session.get("logged_in") and support_user_can_manage_users() and current_user_can_write()):
+        return api_error("אין הרשאה לשנות עמודים", 403, "access_denied")
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("page"), str):
+        return api_error("בקשה לא תקינה", 400)
+    page, action = payload["page"], payload.get("action")
+    if page not in FULL_ACCESS_PAGES or action not in ("add", "remove"):
+        return api_error("הרשאה לא תקינה", 400)
+    try:
+        profile = get_user_profile_by_id(user_id)
+        if not profile or profile["id"] != user_id:
+            return api_error("המשתמש לא נמצא", 404)
+        pages = set(profile["allowed_pages"])
+        if payload.get("expected") != sorted(pages) or (page in pages) != (action == "remove"):
+            return api_error("ההרשאות השתנו. יש לרענן את הרשימה", 409)
+        if action == "add":
+            pages.add(page)
+        else:
+            pages.remove(page)
+        allowed = selected_user_management_pages(sorted(pages), profile["role"])
+        if not allowed or set(allowed) != pages:
+            return api_error("נדרש לפחות עמוד אחד והרשאות שתואמות לתפקיד", 400)
+        params = {"id": f"eq.{user_id}"}
+        if profile["updated_at"]:
+            params["updated_at"] = f"eq.{profile['updated_at']}"
+        changes = {"allowed_pages": build_allowed_pages_payload(allowed, profile["access_level"], profile["role"])}
+        landing = normalize_landing_page(profile["landing_page"], allowed)
+        if landing != profile["landing_page"]:
+            changes["landing_page"] = landing
+        rows = _supabase_request("PATCH", supabase_users_table_name(), params=params,
+                                 json_body=changes, prefer="return=representation").json()
+        if not rows:
+            return api_error("המשתמש השתנה. יש לרענן את הרשימה", 409)
+        updated = normalize_user_profile_row(rows[0])
+    except Exception as exc:
+        app.logger.warning("Permission update failed (%s)", type(exc).__name__)
+        return api_error("שמירת ההרשאה נכשלה", 502)
+    if profile["email"] == (session.get("username") or "").strip().lower():
+        session["allowed_pages"] = [*updated["allowed_pages"], EXPLICIT_PORTAL_PERMISSION_TOKEN]
+        session["landing_page"] = updated["landing_page"]
+    return jsonify(ok=True, user=updated)
 
 
 @app.route("/user-management/<user_id>/update", methods=["POST"])
@@ -8944,6 +8963,28 @@ def record_page():
 
     register_service_activity("recordings")
     return render_template("record.html", current_user=session.get("username", ""))
+
+
+@app.get("/feature-cancellations")
+def feature_cancellations_page():
+    if not session.get("logged_in"):
+        return redirect(url_for("login"))
+    return render_template("feature_cancellations.html", current_user=session.get("username", ""))
+
+
+@app.get("/feature-cancellations-data")
+def feature_cancellations_data():
+    if not session.get("logged_in"):
+        return api_error("נדרשת התחברות", 401, "login_required")
+    from services.cancellation_report import load_report
+    try:
+        result = load_report(get_gspread_client().open_by_key(SPREADSHEET_ID))
+    except Exception as exc:
+        app.logger.warning("Cancellation report failed (%s)", type(exc).__name__)
+        return api_error("טעינת גיליון הביטולים נכשלה", 502, "cancellations_failed")
+    response = jsonify(ok=True, **result)
+    response.cache_control.no_store = True
+    return response
 
 
 @app.route("/features-report")
@@ -10806,6 +10847,17 @@ def domain_by_order():
     })
 
 
+def mirror_sms_completion(order_ids):
+    if not order_ids:
+        return
+    try:
+        book = get_gspread_client().open_by_key(SPREADSHEET_ID)
+        nimbus_sms_sheet.mark_completed(_supabase_request, book, order_ids)
+    except Exception as exc:
+        # Retry from receipts on nightly export. Never repeat VOIPAPPZ provisioning.
+        app.logger.warning("SMS sheet status update deferred (%s)", type(exc).__name__)
+
+
 @app.post("/sms/status-done")
 def sms_status_done():
     """Manual completion for customers already provisioned outside the application."""
@@ -10820,6 +10872,7 @@ def sms_status_done():
         hidden = {d["draft_key"] for d in drafts}
         if all(c.get("order_id") and not c.get("sheet_row") for c in customers):
             nimbus_features.mark_external_sms(_supabase_request, customers, hidden)
+            mirror_sms_completion([c["order_id"] for c in customers])
         elif all(not c.get("order_id") and c.get("source") != "nimbus"
                  and type(c.get("sheet_row")) is int for c in customers):
             sheet = get_gspread_client().open_by_key(SPREADSHEET_ID).worksheet(SHEET_NAME)
@@ -11147,7 +11200,6 @@ def export_csv():
 
     rows_out = []
     cgr_updates = []
-    status_updates = []
 
     for r in data:
         if not isinstance(r, dict):
@@ -11158,7 +11210,6 @@ def export_csv():
         numbercgr = (r.get("NumberCGR") or "").strip()
         template_txt = (r.get("Text") or "").strip()
         cgr_row = int(r.get("cgr_row") or 0)
-        sheet_row = int(r.get("sheet_row") or 0)
 
         num_digits = digits_only(numbercgr)
         if num_digits:
@@ -11181,26 +11232,13 @@ def export_csv():
                 "values": [[domain, datetime.now().strftime("%Y-%m-%d"), True]]
             })
 
-        if isinstance(sheet_row, int) and sheet_row >= 2 and not template_txt:
-            status_updates.append({
-                "range": gspread.utils.rowcol_to_a1(sheet_row, COL_STATUS),
-                "values": [[STATUS_NO_SMS_TEXT]],
-            })
-
     spreadsheet = None
     try:
-        if cgr_updates or status_updates:
+        if cgr_updates:
             client = get_gspread_client()
             spreadsheet = client.open_by_key(SPREADSHEET_ID)
     except Exception as e:
         print("SHEET OPEN ERROR:", e)
-
-    if spreadsheet and status_updates:
-        try:
-            ws = spreadsheet.worksheet(SHEET_NAME)
-            ws.batch_update(status_updates)
-        except Exception as e:
-            print("SMS STATUS UPDATE ERROR:", e)
 
     if spreadsheet and cgr_updates:
         try:
@@ -11209,7 +11247,7 @@ def export_csv():
         except Exception as e:
             print("CGR UPDATE ERROR:", e)
 
-    if spreadsheet and (status_updates or cgr_updates):
+    if spreadsheet and cgr_updates:
         invalidate_sms_sheet_cache()
         invalidate_feature_report_cache()
 
@@ -11230,7 +11268,7 @@ def export_csv():
     csv_bytes.seek(0)
 
     response = send_file(csv_bytes, mimetype="text/csv", as_attachment=True, download_name="sms_export.csv")
-    response.headers["X-SMS-Empty-Text-Status-Count"] = str(len(status_updates))
+    response.headers["X-SMS-Empty-Text-Status-Count"] = "0"
     return response
 
 def normalize_voipappz_sms_url(url):
@@ -11332,6 +11370,7 @@ def create_sms():
             return api_error("בדיקת סטטוס הטיוטה נכשלה", 502, "draft_check_failed")
 
     results = []
+    confirmed_orders = set()
 
     headers = {
         "Authorization": SMS_TOKEN,
@@ -11410,6 +11449,7 @@ def create_sms():
                 if entry:
                     try:
                         nimbus_features.confirm_sms(_supabase_request, entry, domain, did, number, template)
+                        confirmed_orders.add(entry["order_id"])
                         invalidate_feature_report_cache()
                         invalidate_sms_sheet_cache()
                     except (RuntimeError, requests.RequestException):
@@ -11449,6 +11489,7 @@ def create_sms():
                 "message": "לא התקבל אישור מ־VOIPAPPZ. יש לבדוק את ההקמה לפני ניסיון חוזר."
             })
 
+    mirror_sms_completion(confirmed_orders)
     return jsonify({
         "ok": True,
         "results": results

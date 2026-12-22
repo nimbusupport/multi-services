@@ -88,6 +88,7 @@
         </article>
       </a>
 
+      {% if nav_can_access_reports %}
       <a class="service-card-link" href="/dashboard-reports" aria-label="פתח דוחות">
         <article class="service-card theme-dashboard-reports">
           <div class="card-hero">
@@ -100,16 +101,17 @@
             <h2>דוחות</h2>
             <span class="connect-btn card-link-cta">לכל הדוחות</span>
             <div class="active-users">
-              <span class="active-user-empty">דו"ח קריאות חודשי, דו"ח פיצ'רים וסטטוס פיצ'רים</span>
+              <span class="active-user-empty">{{ nav_report_labels|join(' · ') }}</span>
             </div>
             <div class="meter-row">
               <span>דוחות זמינים</span>
-              <span id="dashboard-reports-waiting-count">3</span>
+              <span id="dashboard-reports-waiting-count">{{ nav_report_labels|length }}</span>
             </div>
             <div class="meter"><div id="dashboard-reports-waiting-bar" style="width: 100%"></div></div>
           </div>
         </article>
       </a>
+      {% endif %}
 
       {% if show_user_management_card %}
       <a class="service-card-link" href="/user-management" aria-label="פתח ניהול משתמשים">
