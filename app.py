@@ -7448,8 +7448,9 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
         if use_nimbus:
             orders_job = pool.submit(list, nimbus_reports.orders(_supabase_request))
             receipts_job = pool.submit(list, nimbus_reports.receipts(_supabase_request))
+        # SMS is exported to Sheets. Only Forms orders and their receipts supply customer status.
         sheets = {config["key"]: list(feature_status_sheet_rows(spreadsheet, config))
-                  for config in FEATURE_STATUS_SERVICES}
+                  for config in FEATURE_STATUS_SERVICES if config["key"] != "sms"}
         if use_nimbus:
             cards, receipts = orders_job.result(), receipts_job.result()
     monthly_sms = not str(query_text or "").strip() and not project_manager_filter

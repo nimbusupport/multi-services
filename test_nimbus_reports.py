@@ -76,6 +76,15 @@ class NimbusReportTests(unittest.TestCase):
         self.assertEqual(len(ids["entries"]), 2)
         self.assertFalse(app.build_feature_status_dashboard("2026-12", "עסק", "customer_id")["entries"])
 
+    def test_sms_sheet_cannot_create_or_override_forms_orders(self):
+        self.cards.append(card("00909", "דנה כהן"))
+        for number in ("909", "999"):
+            self.sheets[app.SHEET_NAME].append(["עסק", "1234567", "", "", number, "", "01/10/2026", "בוצע"])
+        entry, = app.build_feature_status_dashboard("2026-10", "909", "order_id")["entries"]
+        self.assertEqual((entry["status"], entry["sheet"]), ("ממתין", "Nimbus 360"))
+        self.assertFalse(app.build_feature_status_dashboard("2026-10", "999", "order_id")["entries"])
+        self.assertNotIn((app.SHEET_NAME,), [call.args for call in self.book.worksheet.call_args_list])
+
     def test_sheet_and_nimbus_bot_use_single_current_manager(self):
         self.sheets[app.BOT_SHEET_NAME].append(["עסק", "1234567", "", "", "908", "מעין כהן",
                                                 "01/10/2026", "ממתין"])

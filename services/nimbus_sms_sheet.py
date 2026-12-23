@@ -9,6 +9,7 @@ SMS = "SMS"
 CANCEL = "ביטולים"
 DONE = "בוצע"
 PENDING = "ממתין"
+NO_TEXT = "לא הועבר נוסח"
 SELECT = (f"id,order_id,card,customer_domain,receipts:{features.STATUS}"
           "(feature_key,forms_pending,confirmed_at,domain)")
 
@@ -27,6 +28,10 @@ def local_date(value):
             return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(studio.ISRAEL)
         except (ValueError, AttributeError):
             return None
+
+
+def waiting_status(text):
+    return PENDING if text.replace("\u200b", "").replace("\ufeff", "").strip() else NO_TEXT
 
 
 def order_row(snapshot, now):
@@ -51,7 +56,7 @@ def order_row(snapshot, now):
     return [
         card.get("business_name"), card.get("business_id"), phone, project,
         card["order_number"].rsplit("-", 1)[-1], (card.get("project_manager") or {}).get("name"),
-        created.strftime("%d/%m/%Y"), DONE if done else PENDING, when.strftime("%d/%m/%Y") if when else "",
+        created.strftime("%d/%m/%Y"), DONE if done else waiting_status(text), when.strftime("%d/%m/%Y") if when else "",
         text, "", "", (card.get("sales_agent") or {}).get("email"), "", card.get("site_number"), "",
         (when or now).strftime("%d/%m/%Y %H:%M"), domain or "",
     ]
@@ -126,7 +131,22 @@ def sync_agents(book, snapshots, *, now=None):
     return len(data)
 
 
-def sync(book, snapshots, *, dry_run=False, status_only=False, now=None, refresh_agents=False):
+def matching_rows(rows, values):
+    """Short order numbers can repeat for unrelated customers in the legacy ledger."""
+    business = str(values[1] or "").strip().lstrip("0")
+    project = values[3]
+    matches = []
+    for index, row in rows:
+        old_business = row[1].strip().lstrip("0")
+        old_project = row[3].strip()
+        if (business and old_business and business != old_business
+                and project and old_project and project != old_project):
+            continue
+        matches.append((index, row))
+    return matches
+
+
+def sync(book, snapshots, *, dry_run=False, status_only=False, now=None, refresh_agents=False, all_months=False):
     now = now or datetime.now(studio.ISRAEL)
     sheet = book.worksheet(SMS)
     data = sheet.get("A:R")
@@ -134,12 +154,10 @@ def sync(book, snapshots, *, dry_run=False, status_only=False, now=None, refresh
                16: "תאריך שינוי סטטוס", 17: "דומיין"}
     if not data or any(len(data[0]) <= i or data[0][i].strip() != title for i, title in headers.items()):
         raise RuntimeError("Unexpected SMS sheet headers")
-    cancelled = set()
-    if not status_only:
-        rows = book.worksheet(CANCEL).get("D:F")
-        if not rows or rows[0][:3] != ["מס הזמנה נימבוס", "סטטוס", "מקור גיליון"]:
-            raise RuntimeError("Unexpected cancellations headers")
-        cancelled = {studio.order_key(r[0]) for r in rows[1:] if len(r) >= 3 and r[2].strip() == SMS}
+    rows = book.worksheet(CANCEL).get("D:F")
+    if not rows or rows[0][:3] != ["מס הזמנה נימבוס", "סטטוס", "מקור גיליון"]:
+        raise RuntimeError("Unexpected cancellations headers")
+    cancelled = {studio.order_key(r[0]) for r in rows[1:] if len(r) >= 3 and r[2].strip() == SMS}
     existing = {}
     for index, row in enumerate(data[1:], 2):
         key = studio.order_key(row[4]) if len(row) > 4 else None
@@ -156,14 +174,19 @@ def sync(book, snapshots, *, dry_run=False, status_only=False, now=None, refresh
         values = order_row(snapshot, now)
         if not values:
             continue
-        current_month = values[6][3:] == now.strftime("%m/%Y")
-        if key not in existing:
-            if current_month and not status_only:
+        matches = matching_rows(existing.get(key, []), values)
+        if not matches:
+            # Confirmation can arrive before the first nightly export, even across a month boundary.
+            month = now.strftime("%m/%Y")
+            completed = values[7] == DONE
+            if (status_only and completed) or (not status_only and (
+                all_months or values[6][3:] == month or (completed and values[8][3:] == month)
+            )):
                 pending.append(values)
             continue
-        if len(existing[key]) != 1:
+        if len(matches) != 1:
             continue
-        index, old = existing[key][0]
+        index, old = matches[0]
         if old[3].strip() and old[3].strip() != values[3]:
             continue
         status = old[7].strip()
@@ -179,10 +202,14 @@ def sync(book, snapshots, *, dry_run=False, status_only=False, now=None, refresh
         if not status_only:
             if values[14] and not old[14].strip():
                 change("O", values[14])
-            if values[9] and not old[9].strip() and status != DONE:
-                change("J", values[9])
-                if status == "לא הועבר נוסח" and values[7] != DONE:
-                    change("H", PENDING)
+            text = old[9]
+            if waiting_status(text) == NO_TEXT and waiting_status(values[9]) == PENDING and status != DONE:
+                text = values[9]
+                change("J", text)
+            if values[7] != DONE and status in ("", PENDING, NO_TEXT) and not old[8].strip():
+                desired = waiting_status(text)
+                if status != desired:
+                    change("H", desired)
                     change("Q", values[16])
             if values[17] and not old[17].strip():
                 change("R", values[17])
@@ -217,7 +244,10 @@ def mark_completed(request, book, order_ids):
             "select": SELECT, "order_id": "in.(" + ",".join(ids[i:i+40]) + ")",
         }).json())
     if records:
-        sync(book, records, status_only=True)
+        result = sync(book, records, status_only=True)
+        if result.get("waiting_for_installNimbusAutomation"):
+            raise RuntimeError("SMS worksheet automation is not installed")
+        return result
 
 
 def fill_site_numbers(sheet, cards, column, *, dry_run=False):

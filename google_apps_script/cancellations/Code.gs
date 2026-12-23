@@ -340,10 +340,18 @@ function handleOnEdit(e) {
   if (row <= 1) return; // header
 
   if (name === "SMS") {
-    const statusCell = sheet.getRange(row,8);
-    if (!statusCell.getValue() && sheet.getRange(row,5).getValue()) statusCell.setValue("ממתין");
-    if (e.range.getColumn()===10 && statusCell.getValue()===NIMBUS_NO_TEXT &&
-        String(sheet.getRange(row,10).getValue() || "").trim()) statusCell.setValue("ממתין");
+    const last = Math.min(e.range.getLastRow(), sheet.getLastRow());
+    if (last >= row) {
+      if (sheet.getRange(1,17).getDisplayValue().trim() !== STATUS_CHANGED_AT_HEADER)
+        throw new Error("יש לבדוק את כותרת עמודה Q בגיליון SMS");
+      const rows = sheet.getRange(row,1,last-row+1,17).getValues();
+      if (e.range.getColumn() <= 8 && e.range.getLastColumn() >= 8 &&
+          e.range.getLastColumn() < 17 &&
+          (last > row || e.range.getNumColumns() > 1 || String(e.oldValue || "").trim() !== String(rows[0][7]).trim())) {
+        sheet.getRange(row,17,last-row+1,1).setValue(new Date());
+      }
+      updateSmsWaitingStatuses_(sheet, rows, row);
+    }
     handleSmsNoTextEmailOnEdit_(e);
   }
   // ⛔ Only after that → filter relevant sheets
@@ -368,7 +376,7 @@ function handleOnEdit(e) {
   // אם נערך הסטטוס: עדכן תאריך ושקול מעבר מיידי לביטולים
   if (statusCol && editedCol === statusCol) {
     const statusVal = getCell_(sheet, row, statusCol);
-    sheet.getRange(row, headers[STATUS_CHANGED_AT_HEADER]).setValue(new Date());
+    if (name !== SMS_SHEET_NAME) sheet.getRange(row, headers[STATUS_CHANGED_AT_HEADER]).setValue(new Date());
     writeLog_("עדכון סטטוס", {status: String(statusVal)}, name, row, "handleOnEdit");
     if (name === "SMS" && String(statusVal).trim() === NIMBUS_NO_TEXT) return;
     if (s.STATUS_CANCEL_IMMEDIATE.includes(String(statusVal).trim())) {
@@ -1056,6 +1064,7 @@ const SMS_SHEET_NAME = "SMS";
 const NIMBUS_ZONE = "Asia/Jerusalem";
 const NIMBUS_WEEKLY_TO = "Ayelet.Potash@hot.net.il";
 const NIMBUS_NO_TEXT = "לא הועבר נוסח";
+const SMS_TIMEOUT_NOTE = "לא היגיע נוסח משך 14 יום";
 
 function nimbusSheets_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -1067,7 +1076,7 @@ function nimbusSheets_() {
   const target = cancel.getRange(1,1,1,CANCEL_HEADERS.length).getDisplayValues()[0].map(v => v.trim());
   if (headers[4] !== "מס הזמנה נימבוס" || headers[6] !== "תאריך הזמנה" ||
       headers[7] !== "סטטוס" || headers[9] !== "טקסט לSMS" || headers[14] !== "מספר אתר" ||
-      !arraysEqual_(target, CANCEL_HEADERS)) throw new Error("כותרות SMS או ביטולים אינן תואמות");
+      headers[16] !== STATUS_CHANGED_AT_HEADER || !arraysEqual_(target, CANCEL_HEADERS)) throw new Error("כותרות SMS או ביטולים אינן תואמות");
   return {sms, cancel};
 }
 
@@ -1087,19 +1096,21 @@ function installNimbusAutomation() {
   ss.toast("הותקנו סריקת SMS יומית ודוח ביטולים שבועי");
 }
 
-function nimbusDay_(value) {
+// Local wall time in Israel, including the time of day stored in Q.
+function smsTimestamp_(value) {
   if (value instanceof Date && isFinite(value.getTime()))
-    value = Utilities.formatDate(value, NIMBUS_ZONE, "yyyy-MM-dd");
+    value = Utilities.formatDate(value, NIMBUS_ZONE, "yyyy-MM-dd HH:mm:ss.SSS");
   if (typeof value === "number")
-    return value > 30000 && value < 100000 ? Math.floor(value) - 25569 : null;
+    return value > 30000 && value < 100000 ? Math.round((value-25569)*86400000) : null;
   const raw = String(value || "").trim();
-  const iso = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T].*)?$/);
-  const local = raw.match(/^(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{4})(?:[ ,].*)?$/);
-  if (!iso && !local) return null;
-  const [y,m,d] = (iso ? iso.slice(1) : local.slice(1).reverse()).map(Number);
-  const date = new Date(Date.UTC(y,m-1,d));
+  const match = raw.match(/^(\d{1,4})[.\/-](\d{1,2})[.\/-](\d{1,4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{3}))?)?)?$/);
+  if (!match) return null;
+  const [first,m,last,h,min,sec,ms] = match.slice(1).map(v=>Number(v || 0));
+  const [y,d] = match[1].length === 4 ? [first,last] : [last,first];
+  if (y < 1900 || h > 23 || min > 59 || sec > 59) return null;
+  const date = new Date(Date.UTC(y,m-1,d,h,min,sec,ms));
   if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m-1 || date.getUTCDate() !== d) return null;
-  return date.getTime()/86400000;
+  return date.getTime();
 }
 
 function nimbusOrderKey_(value) {
@@ -1107,12 +1118,30 @@ function nimbusOrderKey_(value) {
   return m && Number(m[1]) ? String(Number(m[1])) : "";
 }
 
-function smsDue_(r, today) {
-  const day = nimbusDay_(r[6]);
-  const status = String(r[7] || "").trim();
-  return !!nimbusOrderKey_(r[4]) && day !== null && today - day >= 14 &&
-    ["", "ממתין", NIMBUS_NO_TEXT, "נשלחה הודעה", "הועבר לטיפול המתל"].includes(status) &&
-    !String(r[8] || "").trim() && !String(r[9] || "").replace(/[\s\u200b\ufeff]/g, "");
+function updateSmsWaitingStatuses_(sheet, rows, first) {
+  const missing = [], pending = [], changed = [];
+  rows.forEach((r, i) => {
+    const status = String(r[7] || "").trim();
+    if (!nimbusOrderKey_(r[4]) || r[8] || !["", "ממתין", NIMBUS_NO_TEXT].includes(status)) return;
+    const hasText = String(r[9] || "").replace(/[\s\u200b\ufeff]/g, "");
+    const next = hasText ? "ממתין" : NIMBUS_NO_TEXT;
+    if (status !== next || !r[16]) changed.push("Q" + (first+i));
+    if (status !== next) (hasText ? pending : missing).push("H" + (first+i));
+  });
+  if (changed.length) sheet.getRangeList(changed).setValue(new Date());
+  if (missing.length) sheet.getRangeList(missing).setValue(NIMBUS_NO_TEXT);
+  if (pending.length) sheet.getRangeList(pending).setValue("ממתין");
+}
+
+function smsDue_(r, at) {
+  if (!nimbusOrderKey_(r[4]) || String(r[7] || "").trim() !== NIMBUS_NO_TEXT ||
+      String(r[8] || "").trim() || String(r[9] || "").replace(/[\s\u200b\ufeff]/g, "")) return false;
+  const changed = smsTimestamp_(r[16]);
+  return changed !== null && at - changed >= 14 * 86400000;
+}
+
+function smsTimeoutNotes_(note) {
+  return note ? SMS_TIMEOUT_NOTE + "\n" + note : SMS_TIMEOUT_NOTE;
 }
 
 function previewNimbusCancellations() {
@@ -1134,15 +1163,11 @@ function sweepSms_(preview) {
   lock.waitLock(30000);
   try {
     const {sms,cancel} = nimbusSheets_();
-    const today = nimbusDay_(new Date());
+    const scanTime = smsTimestamp_(new Date());
     const data = sms.getDataRange().getValues();
     const headers = {};
     data[0].forEach((title,i)=>{headers[String(title).trim()]=i+1;});
-    const blanks = [];
-    for (let i=1; i<data.length; i++) {
-      if (!String(data[i][7] || "").trim() && nimbusOrderKey_(data[i][4])) blanks.push("H"+(i+1));
-    }
-    if (!preview && blanks.length) sms.getRangeList(blanks).setValue("ממתין");
+    if (!preview) updateSmsWaitingStatuses_(sms, data.slice(1), 2);
     const seen = new Set();
     cancel.getDataRange().getDisplayValues().slice(1).forEach(r => {
       if (String(r[5] || "").trim() === SMS_SHEET_NAME) seen.add(nimbusOrderKey_(r[3]));
@@ -1154,17 +1179,17 @@ function sweepSms_(preview) {
     }
     let moved = 0, conflicts = 0;
     for (let i=data.length-1; i>0; i--) {
-      if (!smsDue_(data[i],today)) continue;
+      if (!smsDue_(data[i],scanTime)) continue;
       const key = nimbusOrderKey_(data[i][4]);
       if (seen.has(key) || counts.get(key)!==1) { conflicts++; continue; }
       if (preview) { moved++; continue; }
       const range = sms.getRange(i+1,1,1,18);
       const row = range.getValues()[0];
-      if (!smsDue_(row,today) || nimbusOrderKey_(row[4]) !== key) continue;
+      if (!smsDue_(row,scanTime) || nimbusOrderKey_(row[4]) !== key) continue;
       const v = range.getDisplayValues()[0];
       const now = new Date();
       const output = [v[0],v[1],v[3],v[4],NIMBUS_NO_TEXT,SMS_SHEET_NAME,NIMBUS_NO_TEXT,now,
-                      v[2],"","",cancellationNotes_(SMS_SHEET_NAME,headers,v),v[14],cancellationAgent_(SMS_SHEET_NAME,headers,v)];
+                      v[2],"","",smsTimeoutNotes_(cancellationNotes_(SMS_SHEET_NAME,headers,v)),v[14],cancellationAgent_(SMS_SHEET_NAME,headers,v)];
       const dest = cancel.getLastRow()+1;
       if (dest>cancel.getMaxRows()) cancel.insertRowsAfter(dest-1,1);
       const target = cancel.getRange(dest,1,1,CANCEL_HEADERS.length);
@@ -1177,7 +1202,7 @@ function sweepSms_(preview) {
         throw new Error("לא ניתן לאמת את שורת הביטול");
       seen.add(key);
       const current=range.getValues()[0];
-      if (nimbusOrderKey_(current[4])!==key || !smsDue_(current,today) ||
+      if (nimbusOrderKey_(current[4])!==key || !smsDue_(current,scanTime) ||
           !arraysEqual_(range.getDisplayValues()[0],v)) {
         conflicts++;
         continue;

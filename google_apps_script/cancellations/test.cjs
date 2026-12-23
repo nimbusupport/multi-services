@@ -41,9 +41,20 @@ assert.equal(ctx.cancellationAgent_("שירות מענה - בוט",botHeaders,["
 assert.equal(ctx.cancellationAgent_("שירות מענה - בוט",botHeaders,["bot@example.com","sales@example.com"]), "sales@example.com");
 assert.equal(ctx.cancellationAgent_("SMS",botHeaders,["bot@example.com",""]), "");
 const row = ["Customer","0005","0501234567","123","00123","","06/12/2026","ממתין","","","","","","","0055","","",""];
-const today = ctx.nimbusDay_(day);
+row[6] = "01/01/2025";
+row[7] = "לא הועבר נוסח";
+row[16] = "06/12/2026 00:00";
+const today = ctx.smsTimestamp_(day);
+assert.equal(ctx.smsTimestamp_(46362), ctx.smsTimestamp_("06/12/2026"));
+assert(!ctx.smsDue_(row,today-1));
+assert(ctx.smsDue_(row,today+1));
+assert.equal(ctx.smsTimeoutNotes_(""), "לא היגיע נוסח משך 14 יום");
+const recent = row.slice();
+recent[16] = "23/12/2026 21:22";
+assert(!ctx.smsDue_(recent,ctx.smsTimestamp_("06/01/2027 21:21:59")));
+assert(ctx.smsDue_(recent,ctx.smsTimestamp_("06/01/2027 21:22")));
 assert(ctx.smsDue_(row,today));
-for(const [index,value] of [[6,"07/12/2026"],[6,"31/02/2026"],[6,""],[9,"text"],[7,"בוצע"],[8,"01/12/2026"],[4,""]]){
+for(const [index,value] of [[16,"07/12/2026"],[16,"31/02/2026"],[16,""],[7,"ממתין"],[7,"נשלחה הודעה"],[9,"text"],[7,"בוצע"],[8,"01/12/2026"],[4,""]]){
   const sample=row.slice();sample[index]=value;
   assert(!ctx.smsDue_(sample,today));
 }
@@ -66,6 +77,7 @@ const cancel={
 };
 ctx.nimbusSheets_=()=>({sms:{
   getDataRange:()=>({getValues:()=>source}),
+  getRangeList:cells=>({setValue:value=>cells.forEach(cell=>source[Number(cell.slice(1))-1][7]=value)}),
   getRange:i=>({getValues:()=>[source[i-1]],getDisplayValues:()=>[source[i-1]]}),
   deleteRow:i=>source.splice(i-1,1)
 },cancel});
@@ -75,7 +87,7 @@ assert.equal(ctx.sweepSms_(false).moved,1);
 assert.equal(source.length,1);
 assert.equal(cancelRows[1][3],"00123");
 assert.equal(cancelRows[1][4],"לא הועבר נוסח");
-assert.equal(cancelRows[1][11],"הערת בדיקה");
+assert.equal(cancelRows[1][11],"לא היגיע נוסח משך 14 יום\nהערת בדיקה");
 assert.equal(cancelRows[1][12],"0055");
 assert.equal(cancelRows[0][13],'מת"ל');
 assert.equal(cancelRows[1][13],"שם בדיקה");
@@ -162,3 +174,18 @@ for (const alias of [" Nir.Cohen@hot.net.il ", "nir.cohen@hot.net.i", "כהן, �
 assert.equal(ctx.cancellationAgent_("SMS",agents,["30/12/23","Nisim.Abo.Sheh@hot.net.il"]), "ניסים אבו שאח");
 assert.equal(ctx.cleanAgent_("other@example.com"), "other@example.com");
 assert.equal(ctx.cleanAgent_("בוקובזה, פרדי רז"), "רז בוקובזה");
+
+const statusUpdates = {};
+ctx.updateSmsWaitingStatuses_({
+  getRangeList:cells=>({setValue:value=>cells.forEach(cell=>statusUpdates[cell]=value)})
+}, ["ממתין","לא הועבר נוסח","בוצע","כפילות",""].map((status,i)=>{
+  const data=row.slice();
+  data[7]=status;
+  data[9]=i===1 ? "שלום" : "";
+  return data;
+}), 2);
+for (const cell of ["Q2", "Q3", "Q6"]) {
+  assert(Number.isFinite(statusUpdates[cell].getTime()));
+  delete statusUpdates[cell];
+}
+assert.deepEqual(statusUpdates,{H2:"לא הועבר נוסח",H3:"ממתין",H6:"לא הועבר נוסח"});

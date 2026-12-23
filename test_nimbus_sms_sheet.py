@@ -83,7 +83,7 @@ class SmsMirrorTests(unittest.TestCase):
         cells = self.book.batch_update.call_args.args[0]["requests"][0]["appendCells"]["rows"][0]["values"]
         values = [c["userEnteredValue"].get("stringValue", "") for c in cells]
         self.assertEqual(values[1:5], ["0123", "0501234567", "1234", "00123"])
-        self.assertEqual(values[6:11], ["01/12/2026", "ממתין", "", "", ""])
+        self.assertEqual(values[6:11], ["01/12/2026", "לא הועבר נוסח", "", "", ""])
         self.assertEqual((values[12], values[14], values[17]), ("test@example.com", "00112", "6762"))
         values[4] = "123"
         self.sheet.get.return_value.append(values)
@@ -91,6 +91,43 @@ class SmsMirrorTests(unittest.TestCase):
         self.sheet.get.return_value.pop()
         self.cancel.append(["123", "לא הועבר נוסח", "SMS"])
         self.assertEqual(self.sync()["orders"], 0)
+        self.book.batch_update.assert_called_once()
+
+    def test_no_text_status_tracks_column_j_without_overriding_manual_status(self):
+        old = sms.order_row(self.row, self.now)
+        old[7], old[9] = "ממתין", " \u200b"
+        self.sheet.get.return_value.append(old)
+        self.sync()
+        self.assertEqual(self.sheet.batch_update.call_args.args[0][0]["values"], [["לא הועבר נוסח"]])
+        old[7], old[9] = "לא הועבר נוסח", "שלום"
+        self.sync()
+        self.assertEqual(self.sheet.batch_update.call_args.args[0][0]["values"], [["ממתין"]])
+        old[9] = ""
+        self.row["card"]["features"][0]["sms_texts"] = ["שלום"]
+        self.sync()
+        self.assertEqual([x["range"] for x in self.sheet.batch_update.call_args.args[0]], ["J2", "H2", "Q2"])
+        self.row["card"]["features"][0]["sms_texts"] = []
+        for old[7] in ("בוצע", "נשלחה הודעה", "כפילות"):
+            self.assertEqual(self.sync()["updated_cells"], 0)
+
+    def test_completion_before_nightly_export(self):
+        self.row["card"]["features"][0]["sms_texts"] = ["one"]
+        self.row["card"]["created_at"] = "2026-11-20T10:00:00Z"
+        request = Mock()
+        request.return_value.json.return_value = [self.row]
+        self.assertEqual(sms.mark_completed(request, self.book, ["sample"])["orders"], 0)
+        self.row["receipts"] = [dict(feature_key="HOT-000049:1:0", confirmed_at="2026-12-23T19:08:37Z")]
+        self.assertEqual(self.sync(dry_run=True)["orders"], 1)
+        self.assertEqual(sms.mark_completed(request, self.book, ["sample"])["orders"], 1)
+        cells = self.book.batch_update.call_args.args[0]["requests"][0]["appendCells"]["rows"][0]["values"]
+        values = [c["userEnteredValue"].get("stringValue", "") for c in cells]
+        self.assertEqual(values[7:10], ["בוצע", "23/12/2026", "one"])
+        self.assertEqual(values[16], "23/12/2026 21:08")
+        self.sheet.get.return_value.append(values)
+        self.assertEqual(self.sync(status_only=True), {"orders": 0, "updated_cells": 0})
+        self.sheet.get.return_value.pop()
+        self.cancel.append(["123", "לא מעוניין", "SMS"])
+        self.assertEqual(self.sync(status_only=True)["orders"], 0)
         self.book.batch_update.assert_called_once()
 
     def test_order_completed_only_when_all_sms_are_complete(self):
@@ -109,6 +146,21 @@ class SmsMirrorTests(unittest.TestCase):
         self.assertEqual([u["range"] for u in updates], ["H2", "I2", "Q2"])
         self.assertEqual(updates[0]["values"], [["בוצע"]])
         self.assertEqual(updates[1]["values"], [["10/12/2026"]])
+
+    def test_backfill_keeps_legacy_customer_with_same_order_number(self):
+        self.row["card"]["created_at"] = "2026-11-20T10:00:00Z"
+        values = sms.order_row(self.row, self.now)
+        legacy = values.copy()
+        legacy[1], legacy[3], legacy[7] = "99888", "456", "בוצע"
+        self.sheet.get.return_value.append(legacy)
+        self.assertEqual(self.sync()["orders"], 0)
+        self.assertEqual(self.sync(all_months=True)["orders"], 1)
+        self.sheet.get.return_value.append(values)
+        self.assertEqual(self.sync(all_months=True)["orders"], 0)
+        self.row["card"]["features"][0]["sms_completed"] = True
+        self.sync(status_only=True)
+        self.assertEqual(self.sheet.batch_update.call_args.args[0][0]["range"], "H3")
+        self.book.batch_update.assert_called_once()
 
     def test_missing_project_wrong_month_and_other_sku(self):
         for key, value in [("project_number", "000"), ("project_number", "bad"),
