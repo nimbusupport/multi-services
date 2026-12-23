@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
-  const columns = [7, 5, 13, 0, 3, 2, 6, 4, 1, 8, 12];
+  const columns = [7, 5, 13, 0, 3, 2, 6, 4, 1, 8, 12, 11];
   const size = 30;
   let rows = [], filtered = [], selected = null, page = 0;
   const text = (tag, value, cls = "") => {
@@ -89,7 +89,39 @@
     document.querySelector(".cancel-scroll").scrollTop = 0;
   }
 
+  const mail = $("cancel-mail");
+  let dismiss, sending = false;
+  if (mail) mail.onsubmit = async event => {
+    event.preventDefault();
+    if (sending || $("cancel-send").disabled) return;
+    sending = true;
+    $("cancel-send").setAttribute("aria-busy", "true");
+    $("cancel-send").disabled = true;
+    const note = $("mail-feedback");
+    clearTimeout(dismiss);
+    note.textContent = "";
+    try {
+      const response = await fetch("/feature-cancellations-send", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({email: $("cancel-recipient").value.trim(), month: $("month").value})
+      });
+      if (!response.ok || !(await response.json()).ok) throw new Error();
+      note.className = "mail-ok";
+      note.textContent = 'דו"ח נשלח בהצלחה';
+      dismiss = setTimeout(() => { note.textContent = ""; }, 3000);
+    } catch {
+      note.className = "mail-error";
+      note.textContent = "נכשל בשליחת מייל";
+    } finally {
+      sending = false;
+      $("cancel-send").removeAttribute("aria-busy");
+      $("cancel-send").disabled = $("results").hidden;
+    }
+  };
+
   async function load() {
+    if (mail) $("cancel-send").disabled = true;
     $("reload").disabled = true;
     $("notice").textContent = "טוען את גיליון הביטולים…";
     $("results").hidden = true;
@@ -113,6 +145,7 @@
       selected = null;
       render();
       $("results").hidden = false;
+      if (mail) $("cancel-send").disabled = sending;
     } catch {
       $("notice").textContent = "טעינת הביטולים נכשלה. נסו לרענן את הדוח.";
     } finally { $("reload").disabled = false; }

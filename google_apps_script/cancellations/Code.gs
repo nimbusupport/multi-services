@@ -45,7 +45,7 @@ const CANCEL_HEADERS = [
   "נייד איש קשר",
   "סטטוס בק אופיס הוט",
   "חודש סגירת פרויקט",
-  "סטטוס 2",
+  "הערות",
   "מספר אתר",
   'מת"ל'
 ];
@@ -305,11 +305,28 @@ function sweepBotNoAnswer_(sheet, first = 2, last = sheet.getLastRow()) {
   }
 }
 
+const HUMAN_SHEET = "שירות מענה - אנושי";
+const HUMAN_STATUSES = ["מבוטל", "לא מעוניין"];
+
+function sweepHuman_(sheet, first = 2, last = sheet.getLastRow()) {
+  if (last < first || sheet.getName() !== HUMAN_SHEET || getHeaderMap_(sheet)[STATUS_HEADER] !== 8) return;
+  const statuses = sheet.getRange(first,8,last-first+1,1).getDisplayValues();
+  for (let i=statuses.length-1; i>=0; i--) {
+    const status = statuses[i][0].trim();
+    if (HUMAN_STATUSES.includes(status)) tryMoveToCancel_(sheet,first+i,status);
+  }
+}
+
 function handleOnEdit(e) {
   if (!e || !e.range) return;
 
   const sheet = e.range.getSheet();
   const name = sheet.getName();
+  if (name === HUMAN_SHEET && e.range.getColumn() <= 8 && e.range.getLastColumn() >= 8 &&
+      (e.range.getNumRows() > 1 || e.range.getColumn() !== 8 || HUMAN_STATUSES.includes(String(e.range.getValue()).trim()))) {
+    sweepHuman_(sheet, Math.max(2,e.range.getRow()), e.range.getLastRow());
+    return;
+  }
   if (name === BOT_CANCEL_SHEET && e.range.getColumn() <= 8 && e.range.getLastColumn() >= 8) {
     if (e.range.getNumRows() > 1 || e.range.getColumn() !== 8 || isBotNoAnswer_(name,e.range.getValue())) {
       sweepBotNoAnswer_(sheet, Math.max(2,e.range.getRow()), e.range.getLastRow());
@@ -493,7 +510,10 @@ function timeMonthlyReport() {
     const ts = d instanceof Date ? +d : Date.parse(d);
     if (!isFinite(ts)) return;
     const dt = new Date(ts);
-    if (dt >= firstOfPrev && dt <= endOfPrev) selected.push(r);
+    if (dt >= firstOfPrev && dt <= endOfPrev) {
+      r[13] = cleanAgent_(r[13]);
+      selected.push(r);
+    }
   });
 
   if (selected.length <= 1) {
@@ -535,7 +555,7 @@ function tryMoveToCancel_(sourceSheet, row1Based, reason) {
 
     const srcHeaders = getHeaderMap_(sourceSheet);
     const sourceRange = sourceSheet.getRange(row1Based, 1, 1, sourceSheet.getLastColumn());
-    const rowVals = reason === BOT_NO_ANSWER ? sourceRange.getDisplayValues()[0] : sourceRange.getValues()[0];
+    const rowVals = sourceRange.getDisplayValues()[0];
     const statusCol = srcHeaders["סטטוס"];
     const statusVal = statusCol ? String(rowVals[statusCol - 1]).trim() : "";
 
@@ -549,6 +569,12 @@ function tryMoveToCancel_(sourceSheet, row1Based, reason) {
     if (sheetName === "SMS" && statusVal === NIMBUS_NO_TEXT) return;
     // 🔹 Custom logic per sheet
     switch (sheetName) {
+      case HUMAN_SHEET:
+        if (statusCol !== 8 || (HUMAN_STATUSES.includes(reason) && reason !== statusVal)) return;
+        allowedStatuses = HUMAN_STATUSES;
+        reason = statusVal;
+        break;
+
       case "SMS":
         allowedStatuses = ["לא מעוניין", "לא הועבר נוסח"];
         allowByInactivity = false; // never by inactivity
@@ -604,7 +630,10 @@ function tryMoveToCancel_(sourceSheet, row1Based, reason) {
     case "נייד איש קשר":
       return pickFirstAvailable_(srcHeaders, rowVals, ["נייד איש קשר","טלפון","נייד","מספר טלפון"]);
 
-    // ⭐️ הוספה חדשה — שליפת מספר אתר
+    case "הערות":
+      return cancellationNotes_(sheetName, srcHeaders, rowVals);
+
+
     case 'מת"ל':
       return cancellationAgent_(sheetName, srcHeaders, rowVals);
 
@@ -618,27 +647,23 @@ function tryMoveToCancel_(sourceSheet, row1Based, reason) {
 
 
     const cancelSheet = ensureCancelSheet_();
-    if (botCancellation) {
-      const key = nimbusOrderKey_(outputRow[3]);
-      if (!key) return;
-      const last = cancelSheet.getLastRow();
-      if (last > 1 && cancelSheet.getRange(2,3,last-1,4).getDisplayValues().some(
-        ([project,order,,source]) => source.trim() === sheetName && nimbusOrderKey_(order) === key &&
-          (!project || !outputRow[2] || project.trim() === String(outputRow[2]).trim())
-      )) return;
-      if (last === cancelSheet.getMaxRows()) cancelSheet.insertRowAfter(last);
-      const target = cancelSheet.getRange(last+1,1,1,CANCEL_HEADERS.length);
-      target.setNumberFormat("@");
-      cancelSheet.getRange(last+1,8).setNumberFormat("dd/MM/yyyy HH:mm");
-      target.setValues([outputRow.map(v => typeof v === "string" && v.startsWith("=") ? "'"+v : v)]);
-      SpreadsheetApp.flush();
-      const written = target.getDisplayValues()[0];
-      if (!written[7] || outputRow.some((v,i)=>i!==7 && String(v)!==written[i]))
-        throw new Error("לא ניתן לאמת את ביטול הבוט");
-      if (!arraysEqual_(sourceRange.getDisplayValues()[0],rowVals)) return;
-    } else {
-      cancelSheet.appendRow(outputRow);
-    }
+    const key = nimbusOrderKey_(outputRow[3]);
+    if (!key && botCancellation) return;
+    const last = cancelSheet.getLastRow();
+    if ((botCancellation || sheetName === HUMAN_SHEET) && key && last > 1 && cancelSheet.getRange(2,3,last-1,4).getDisplayValues().some(
+      ([project,order,,source]) => source.trim() === sheetName && nimbusOrderKey_(order) === key &&
+        (!project || !outputRow[2] || project.trim() === String(outputRow[2]).trim())
+    )) return;
+    if (last === cancelSheet.getMaxRows()) cancelSheet.insertRowAfter(last);
+    const target = cancelSheet.getRange(last+1,1,1,CANCEL_HEADERS.length);
+    target.setNumberFormat("@");
+    cancelSheet.getRange(last+1,8).setNumberFormat("dd/MM/yyyy HH:mm");
+    target.setValues([outputRow.map(v => typeof v === "string" && v.startsWith("=") ? "'"+v : v)]);
+    SpreadsheetApp.flush();
+    const written = target.getDisplayValues()[0];
+    if (!written[7] || outputRow.some((v,i)=>i!==7 && String(v)!==written[i]))
+      throw new Error("לא ניתן לאמת את שורת הביטול");
+    if (!arraysEqual_(sourceRange.getDisplayValues()[0],rowVals)) return;
     writeLog_("הועבר לביטולים", {reason, output: outputRow}, sheetName, row1Based, "tryMoveToCancel_");
 
     // delete original row
@@ -769,11 +794,39 @@ function nimbusAgentIndex_() {
   return index;
 }
 
+function cancellationNotes_(sheetName, headers, row) {
+  // SMS has another notes column in P. The cancellation note is in K.
+  const col = sheetName === "SMS" ? 11 : headers["הערות"];
+  return String(row[col-1] || "");
+}
+
+const CANCELLATION_AGENT_ALIASES = new Map([
+  ["avi.josef@hot.net.il","אבי יוסף"],
+  ["nir.cohen@hot.net.i","ניר כהן"],
+  ["nir.cohen@hot.net.il","ניר כהן"],
+  ["כהן,ניר","ניר כהן"],
+  ["ariel.vashdi@hot.net.il","אריאל ושדי"],
+  ["elyasaf.kimhi@hot.net.il","אליאסף קמחי"],
+  ["hezi.sharabi@hot.net.il","שרעבי חזי"],
+  ["khouri.imtanes@hot.net.il","חורי מטאנס"],
+  ["nisim.abo.sheh@hot.net.il","ניסים אבו שאח"],
+  ["בוקובזה,פרדי רז","רז בוקובזה"],
+  ["raz.bokobza@hot.net.il","רז בוקובזה"]
+]);
+
+function cleanAgent_(value) {
+  const text = String(value || "").trim();
+  const key = text.toLowerCase().replace(/\s*,\s*/g, ",");
+  if (CANCELLATION_AGENT_ALIASES.has(key)) return CANCELLATION_AGENT_ALIASES.get(key);
+  if (/^[^@\s=,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(text)) return text;
+  return /^[^=#]/.test(text) && !/[@\d]/.test(text) && /[a-zא-ת]/i.test(text) ? text : "";
+}
+
 function cancellationAgent_(sheetName, headers, row) {
-  const nameFields = ['מת"ל','מת״ל','מתל'];
-  if (sheetName === "שירות מענה - בוט") nameFields.push("מייל מתל");
-  const direct = String(pickFirstAvailable_(headers,row,nameFields) || "").trim();
-  if (direct && !direct.includes("@") && !direct.startsWith("=")) return direct;
+  const fields = ['מת"ל','מת״ל','מתל','מייל מתל','מייל מת"ל','מייל מת״ל','דוא"ל מת"ל'];
+  const values = fields.map(field => cleanAgent_(row[headers[field]-1])).filter(Boolean);
+  const direct = values.find(v => !v.includes("@"));
+  if (direct) return direct;
   const read = name => String(pickFirstAvailable_(headers,row,SOURCE_FIELD_CANDIDATES[name])).trim();
   const order = read("מס הזמנה נימבוס").toUpperCase();
   const project = read("מס פרויקט הוט");
@@ -783,17 +836,12 @@ function cancellationAgent_(sheetName, headers, row) {
       (!order.startsWith("ORD-") || item.order === order) &&
       (!project || !item.project || project === item.project));
     if (matches.length === 1) {
-      const value = String(matches[0].agent || "").trim();
-      if (value && !value.startsWith("=")) return value;
+      const agent = cleanAgent_(matches[0].agent);
+      if (agent && !agent.includes("@")) return agent;
+      if (agent) values.push(agent);
     }
   }
-  const fields = ['מייל מתל','מייל מת"ל','מייל מת״ל','דוא"ל מת"ל','מת"ל','מת״ל','מתל'];
-  if (sheetName === "שירות מענה - בוט") fields.push("מייל עבור השירות");
-  for (const field of fields) {
-    const email = String(row[headers[field]-1] || "").trim();
-    if (/^[^\s@=]+@[^\s@]+\.[^\s@]+$/.test(email)) return email;
-  }
-  return "";
+  return values[0] || "";
 }
 
 function pickFirstAvailable_(headerMap, rowVals, candidates) {
@@ -1076,6 +1124,8 @@ function previewNimbusCancellations() {
 function smsNightlyMaintenance() {
   const bot = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(BOT_CANCEL_SHEET);
   if (bot) sweepBotNoAnswer_(bot);
+  const human = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(HUMAN_SHEET);
+  if (human) sweepHuman_(human);
   return sweepSms_(false);
 }
 
@@ -1114,7 +1164,7 @@ function sweepSms_(preview) {
       const v = range.getDisplayValues()[0];
       const now = new Date();
       const output = [v[0],v[1],v[3],v[4],NIMBUS_NO_TEXT,SMS_SHEET_NAME,NIMBUS_NO_TEXT,now,
-                      v[2],"","","",v[14],cancellationAgent_(SMS_SHEET_NAME,headers,v)];
+                      v[2],"","",cancellationNotes_(SMS_SHEET_NAME,headers,v),v[14],cancellationAgent_(SMS_SHEET_NAME,headers,v)];
       const dest = cancel.getLastRow()+1;
       if (dest>cancel.getMaxRows()) cancel.insertRowsAfter(dest-1,1);
       const target = cancel.getRange(dest,1,1,CANCEL_HEADERS.length);
@@ -1123,11 +1173,12 @@ function sweepSms_(preview) {
       target.setValues([output.map(x=>typeof x==="string" && x.startsWith("=") ? "'"+x : x)]);
       SpreadsheetApp.flush();
       const written = target.getDisplayValues()[0];
-      if (![0,1,2,3,4,5,6,8,12,13].every(j => written[j]===output[j]) || !written[7])
+      if (![0,1,2,3,4,5,6,8,11,12,13].every(j => written[j]===output[j]) || !written[7])
         throw new Error("לא ניתן לאמת את שורת הביטול");
       seen.add(key);
       const current=range.getValues()[0];
-      if (nimbusOrderKey_(current[4])!==key || !smsDue_(current,today)) {
+      if (nimbusOrderKey_(current[4])!==key || !smsDue_(current,today) ||
+          !arraysEqual_(range.getDisplayValues()[0],v)) {
         conflicts++;
         continue;
       }
@@ -1154,6 +1205,7 @@ function nimbusWeeklyReport() {
     const data=sheet.getRange(1,1,sheet.getLastRow(),CANCEL_HEADERS.length).getDisplayValues()
       .filter((row,index)=>index===0 || row.some(value=>value.trim()!==""));
     if (!arraysEqual_(data[0].map(x=>x.trim()),CANCEL_HEADERS)) throw new Error("כותרות ביטולים השתנו");
+    for (const row of data.slice(1)) row[13] = cleanAgent_(row[13]);
     const file=SpreadsheetApp.create("Nimbus cancellations "+day);
     try {
       const tab=file.getSheets()[0].setName(CANCEL_SHEET_NAME);

@@ -37,7 +37,7 @@ assert.equal(ctx.cancellationAgent_("SMS",headers,["124","","other@example.com"]
 assert.equal(ctx.cancellationAgent_("SMS",headers,["ORD-2025-00124",""]), "ב");
 const botHeaders = {'מייל מתל':2,'מייל עבור השירות':1};
 assert.equal(ctx.cancellationAgent_("SMS",{'מת"ל':1},["שם מת״ל"]), "שם מת״ל");
-assert.equal(ctx.cancellationAgent_("שירות מענה - בוט",botHeaders,["bot@example.com",""]), "bot@example.com");
+assert.equal(ctx.cancellationAgent_("שירות מענה - בוט",botHeaders,["bot@example.com",""]), "");
 assert.equal(ctx.cancellationAgent_("שירות מענה - בוט",botHeaders,["bot@example.com","sales@example.com"]), "sales@example.com");
 assert.equal(ctx.cancellationAgent_("SMS",botHeaders,["bot@example.com",""]), "");
 const row = ["Customer","0005","0501234567","123","00123","","06/12/2026","ממתין","","","","","","","0055","","",""];
@@ -49,6 +49,9 @@ for(const [index,value] of [[6,"07/12/2026"],[6,"31/02/2026"],[6,""],[9,"text"],
 }
 const cancelRows = [vm.runInContext("CANCEL_HEADERS",ctx)];
 const source=[Array(18).fill(""),row.slice()];
+source[0][10]=source[0][15]="הערות";
+source[1][10]="הערת בדיקה";
+source[1][15]="אחר";
 source[0][12]="מייל מתל";
 source[0][4]="מס הזמנה נימבוס";
 source[0][3]="מס פרויקט הוט";
@@ -72,6 +75,7 @@ assert.equal(ctx.sweepSms_(false).moved,1);
 assert.equal(source.length,1);
 assert.equal(cancelRows[1][3],"00123");
 assert.equal(cancelRows[1][4],"לא הועבר נוסח");
+assert.equal(cancelRows[1][11],"הערת בדיקה");
 assert.equal(cancelRows[1][12],"0055");
 assert.equal(cancelRows[0][13],'מת"ל');
 assert.equal(cancelRows[1][13],"שם בדיקה");
@@ -133,3 +137,28 @@ botData.push(botOriginal);
 ctx.sweepBotNoAnswer_(botSheet);
 assert.equal(cancelRows.length,3);
 console.log("Bot cancellation tests passed");
+
+const agents = {'מת"ל': 1, 'מייל מתל': 2};
+assert.equal(ctx.cancellationAgent_("SMS",agents,["30/12/23","sales@example.com"]), "sales@example.com");
+assert.equal(ctx.cancellationAgent_("SMS",agents,["30/12/23",""]), "");
+assert.equal(ctx.cancellationAgent_("SMS",agents,["שם","sales@example.com"]), "שם");
+assert.equal(ctx.cancellationNotes_("הקלטת פתיח - אולפן",{"הערות":10},[...Array(9),"אולפן"]), "אולפן");
+const humanName = "שירות מענה - אנושי";
+botSheet.getName=()=>humanName;
+botSheet.getLastColumn=()=>12;
+botData.splice(1);
+botData[0].splice(8,2,"תאריך ביצוע","חיפ","הערות","מייל מתל");
+for (const [i,status] of ["מבוטל","בוצע","לא מעוניין"].entries())
+  botData.push(["שם","1","050","9",String(9000+i),"","",status,"","","הערה","sales@example.com"]);
+ctx.sweepHuman_(botSheet);
+assert.equal(botData.length,2);
+assert.equal(botData[1][7],"בוצע");
+assert.deepEqual(cancelRows.slice(-2).map(r=>r[4]),["לא מעוניין","מבוטל"]);
+assert.equal(cancelRows.at(-1)[11],"הערה");
+assert.equal(cancelRows.at(-1)[13],"sales@example.com");
+
+for (const alias of [" Nir.Cohen@hot.net.il ", "nir.cohen@hot.net.i", "כהן, ניר", "ניר כהן"])
+  assert.equal(ctx.cleanAgent_(alias), "ניר כהן");
+assert.equal(ctx.cancellationAgent_("SMS",agents,["30/12/23","Nisim.Abo.Sheh@hot.net.il"]), "ניסים אבו שאח");
+assert.equal(ctx.cleanAgent_("other@example.com"), "other@example.com");
+assert.equal(ctx.cleanAgent_("בוקובזה, פרדי רז"), "רז בוקובזה");

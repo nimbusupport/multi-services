@@ -20,11 +20,27 @@
 .cancel-rank:hover,.cancel-rank[aria-pressed=true] { border-color:var(--features-cyan); background:#153953; }
 .cancel-caption,.cancel-pages { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; margin:10px 0; }
 .cancel-pages { justify-content:center; }
-.cancel-scroll { max-height:65vh; overflow:auto; }
-.cancel-scroll .report-table { min-width:1400px; }
-.cancel-scroll .report-table th { position:sticky; top:0; background:#112b48; color:#d9eeff; white-space:nowrap; }
-.cancel-scroll .report-table td { color:#112b48; max-width:260px; overflow-wrap:anywhere; text-align:right; }
-.cancel-scroll td:first-child, .cancel-scroll .report-table td.business-id { white-space:nowrap; overflow-wrap:normal; }
+.cancel-scroll { max-height:65vh; overflow:auto; container-type:inline-size; }
+.cancel-scroll .report-table { width:max-content; min-width:100%; overflow:visible; }
+.cancel-scroll .report-table :is(th, td) {
+  padding:10px clamp(5px, .45cqw, 10px);
+  white-space:nowrap;
+  text-align:right;
+  line-height:1.45;
+  letter-spacing:normal;
+}
+.cancel-scroll .report-table th {
+  position:sticky;
+  top:0;
+  background:#112b48;
+  color:#d9eeff;
+  font-size:clamp(11px, .95cqw, 12px);
+}
+.cancel-scroll .report-table td {
+  color:#112b48;
+  font-size:clamp(12px, 1cqw, 14px);
+  font-variant-numeric:tabular-nums;
+}
 #results button:disabled { opacity:.45; cursor:default; }
 #month { color-scheme:dark; }
 #month option { background-color:#102a43; color:#f1f7ff; }
@@ -35,4 +51,23 @@
  .toolbar-group,.toolbar-export { flex-wrap:wrap; max-width:100%; }
  #query { min-width:0; width:100%; }
  .cancel-pages { font-size:.85rem; gap:6px; }
+}
+
+#cancel-mail { margin-top:12px; display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+#cancel-recipient { width:min(270px,100%); padding:10px 12px; border-radius:10px; border:1px solid #54718c; background:#102a43; color:#fff; }
+#mail-feedback:not(:empty) { padding:7px 12px; border-radius:10px; font-weight:700; }
+.mail-ok { color:#136743; background:#dcf6e8; }
+.mail-error { color:#a34108; background:#ffebd6; }
+
+#cancel-send[aria-busy="true"] {
+  cursor: wait;
+  border-color: #6ceadd;
+  box-shadow: 0 0 0 3px rgba(74, 225, 212, .35);
+  animation: cancel-send-pulse 1.2s ease-in-out infinite;
+}
+@keyframes cancel-send-pulse {
+  50% { box-shadow: 0 0 0 6px rgba(74, 225, 212, .12), 0 0 16px rgba(74, 225, 212, .55); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #cancel-send[aria-busy="true"] { animation: none; }
 }

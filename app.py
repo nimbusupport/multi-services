@@ -8969,7 +8969,38 @@ def record_page():
 def feature_cancellations_page():
     if not session.get("logged_in"):
         return redirect(url_for("login"))
-    return render_template("feature_cancellations.html", current_user=session.get("username", ""))
+    return render_template("feature_cancellations.html", current_user=session.get("username", ""),
+                           can_send=current_user_can_write())
+
+
+@app.post("/feature-cancellations-send")
+def feature_cancellations_send():
+    from services.cancellation_report import load_report, report_excel
+    if not session.get("logged_in") or not current_user_can_write() or not user_can_access_page("feature_cancellations"):
+        return jsonify(ok=False), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False), 400
+    email, month = data.get("email"), data.get("month")
+    if (not isinstance(email, str) or not email_address_is_valid(email)
+            or any(c in email for c in ",;<>\r\n") or len(email) > 254
+            or not isinstance(month, str) or (month and not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month))):
+        return jsonify(ok=False), 400
+    period = f"{month[5:]}/{month[:4]}" if month else "כל החודשים"
+    try:
+        report = load_report(get_gspread_client().open_by_key(SPREADSHEET_ID))
+        content = report_excel(report, month)
+        send_plain_email(
+            email.strip(), f"Nimbus 360 | דוח ביטולים – {period}",
+            f"שלום,\n\nמצורף דוח הביטולים עבור {period}.\n\nNimbus 360",
+            attachments=[dict(filename=f"Nimbus-Cancellations-{month or 'all'}.xlsx",
+                              content=content, maintype="application",
+                              subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet")],
+        )
+    except Exception as exc:
+        app.logger.warning("Cancellation email failed (%s)", type(exc).__name__)
+        return jsonify(ok=False), 502
+    return jsonify(ok=True)
 
 
 @app.get("/feature-cancellations-data")

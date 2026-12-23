@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap">
   <link rel="stylesheet" href="/home.css">
   <link rel="stylesheet" href="/features_report.css?v=20261112-2">
-  <link rel="stylesheet" href="/feature_cancellations.css?v=20261222-3">
+  <link rel="stylesheet" href="/feature_cancellations.css?v=20261223-6">
 </head>
 <body class="dashboard-page features-report-page">
   {% set active_nav = "report" %}
@@ -58,6 +58,16 @@
         <button class="toolbar-btn" id="reload"><i class="fa-solid fa-rotate"></i> רענון</button>
       </div>
     </section>
+    {% if can_send %}
+    <form id="cancel-mail" class="surface toolbar-surface">
+      <label class="toolbar-group">שליחת דוח ביטולים במייל
+        <input id="cancel-recipient" type="email" dir="ltr" placeholder="name@example.com" maxlength="254" required>
+      </label>
+      <button type="submit" class="toolbar-btn" id="cancel-send" disabled><i class="fa-solid fa-paper-plane"></i> שלח</button>
+      <span class="inline-message">קובץ Excel לפי חודש הביטול שנבחר, ללא סינון לפי חיפוש או דירוג</span>
+      <span id="mail-feedback" role="status" aria-live="polite"></span>
+    </form>
+    {% endif %}
     <p role="status" id="notice" class="inline-message">טוען את גיליון הביטולים…</p>
     <div id="results" hidden>
       <section class="kpi-grid" id="totals"></section>
@@ -77,6 +87,6 @@
     </div>
   </main>
   <script src="/nav.js"></script>
-  <script src="/feature_cancellations.js?v=20261222-3"></script>
+  <script src="/feature_cancellations.js?v=20261223-5"></script>
 </body>
 </html>

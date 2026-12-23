@@ -16,6 +16,21 @@ class ReportTests(unittest.TestCase):
             session.update(logged_in=True, username="manager@example.com", role=role,
                            allowed_pages=pages, access_level=access)
 
+    def test_agent_aliases_in_report_and_excel(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from services.cancellation_report import report_excel
+        headers = [""] * 14
+        headers[3], headers[5], headers[7], headers[13] = "מס הזמנה נימבוס", "מקור גיליון", "תאריך ביטול", 'מת"ל'
+        aliases = [" NIR.Cohen@hot.net.il ", "nir.cohen@hot.net.i", "כהן, ניר", "ניר כהן",
+                   "Avi.Josef@hot.net.il", "other@example.com", ""]
+        rows = [["לקוח", "", "9", "123", "", "SMS"] + [""] * 7 + [name] for name in aliases]
+        report = build_report([headers, *rows], [], [AGENT_HEADERS, ["123", "9", "Ariel.Vashdi@hot.net.il"]])
+        expected = ["ניר כהן"] * 4 + ["אבי יוסף", "אריאל ושדי", "אריאל ושדי"]
+        self.assertEqual([r["cells"][13] for r in report["rows"]], expected)
+        sheet = load_workbook(BytesIO(report_excel(report, ""))).active
+        self.assertEqual([c.value for c in sheet["N"][1:]], expected)
+
     def test_sheet_rows_and_agent_resolution(self):
         headers = [""] * 14
         headers[3], headers[5], headers[7], headers[13] = "מס הזמנה נימבוס", "מקור גיליון", "תאריך ביטול", 'מת"ל'
@@ -29,6 +44,44 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(rows[1]["feature"], "הקלטת פתיח - אולפן")
         self.assertEqual(rows[1]["date"][:10], "2026-01-02")
         self.assertEqual([r["cells"][13] for r in rows], ["assigned", "אדם", ""])
+
+    @patch("app.send_plain_email")
+    @patch("app.get_gspread_client")
+    @patch("services.cancellation_report.load_report")
+    def test_send_report(self, load, client, send):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        headers = [""] * 14
+        headers[3], headers[5], headers[7], headers[13] = "מס הזמנה נימבוס", "מקור גיליון", "תאריך ביטול", 'מת"ל'
+        row = ["לקוח", "", "9", "123", "", "SMS", "", "12/01/2026", "", "", "", "=note", "", "30/12/23"]
+        other = row.copy()
+        other[7], other[3] = "01/02/2026", "456"
+        load.return_value = build_report([headers, row, other], [], [AGENT_HEADERS, ["123","9","sales@example.com"]])
+        path = "/feature-cancellations-send"
+        data = dict(email="user@example.com", month="2026-01")
+        for bad in [dict(month="2026-13"), dict(email="x,y@example.com"), dict(email="bad")]:
+            self.assertEqual(self.client.post(path, json={**data, **bad}).status_code, 400)
+        self.login(["features_report"])
+        self.assertEqual(self.client.post(path, json=data).status_code, 403)
+        self.login(["feature_cancellations"], access="read_only")
+        self.assertEqual(self.client.post(path, json=data).status_code, 403)
+        send.assert_not_called()
+        self.login(["feature_cancellations"])
+        for month, count in [("2026-01", 1), ("", 2)]:
+            response = self.client.post(path, json={**data, "month":month})
+            self.assertTrue(response.json["ok"])
+            self.assertEqual(send.call_args.args[0], data["email"])
+            attachment = send.call_args.kwargs["attachments"][0]
+            sheet = load_workbook(BytesIO(attachment["content"])).active
+            self.assertEqual(sheet.max_row, count+1)
+            self.assertEqual(sheet["L1"].value, "הערות")
+            self.assertEqual(sheet["L2"].data_type, "s")
+            self.assertEqual(sheet["L2"].value, "=note")
+            self.assertEqual(sheet.cell(count+1,14).value, "sales@example.com")
+            if not month:
+                self.assertIsNone(sheet["N2"].value)
+        send.side_effect = RuntimeError()
+        self.assertEqual(self.client.post(path, json=data).status_code, 502)
 
     @patch("app.register_service_activity")
     def test_visibility(self, _):
