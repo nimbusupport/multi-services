@@ -19,6 +19,7 @@ def receipt(number, cgr, pending=False):
 
 class NimbusReportTests(unittest.TestCase):
     def setUp(self):
+        self.all_services = app.FEATURE_REPORT_SERVICES.copy()
         self.cards = [card("00905", " מעיין  כהן "), card("00906", "דנה כהן"),
                       card("00907", "מעין כהן"), card("00908", "דנה כהן", "HOT-000515")]
         self.receipts = [receipt("00905", "0771234567"), receipt("00906", "0771234568"),
@@ -45,6 +46,58 @@ class NimbusReportTests(unittest.TestCase):
             self.addCleanup(mock.stop)
         app.invalidate_feature_report_cache()
         self.addCleanup(app.invalidate_feature_report_cache)
+
+    @patch("app.register_service_activity")
+    @patch("app.send_plain_email")
+    def test_completed_month_table_and_mail(self, send, activity):
+        from io import BytesIO
+        from openpyxl import load_workbook
+
+        client = app.app.test_client()
+        with client.session_transaction() as session:
+            session.update(logged_in=True, username="manager@example.com", role="user",
+                           allowed_pages=["features_report"], access_level="read_write")
+        self.assertIn("פיצ'רים לאחר ביצוע", client.get("/features-report").get_data(as_text=True))
+        self.assertIn('class="feature-done">בוצע', client.get("/dashboard-reports").get_data(as_text=True))
+        report = client.get("/features-report-data?month=2026-12").json["report"]
+        self.assertEqual(len(report["rows"]), report["total"])
+        self.assertEqual(report["total"], 3)
+        self.assertTrue(all(row[0].endswith("/12/2026") and row[-1] == "בוצע" for row in report["rows"]))
+        self.assertIn("ORD-2026-00905", [r[4] for r in report["rows"]])
+        path = "/features-report-send"
+        data = {"email": "user@example.com", "month": "2026-12"}
+        for bad in [{"month": ""}, {"month": "2026-13"}, {"email":"a,b@example.com"}, {"month":"2027-01"}]:
+            self.assertEqual(client.post(path, json={**data, **bad}).status_code, 400)
+        send.assert_not_called()
+        self.assertTrue(client.post(path, json=data).json["ok"])
+        self.assertEqual(send.call_args.args[0], data["email"])
+        self.assertIn("12/2026", send.call_args.args[1])
+        file, = send.call_args.kwargs["attachments"]
+        sheet = load_workbook(BytesIO(file["content"])).active
+        self.assertEqual([[v or "" for v in row] for row in sheet.values], [report["headers"], *report["rows"]])
+        send.side_effect = RuntimeError()
+        self.assertEqual(client.post(path, json=data).status_code, 502)
+        with client.session_transaction() as session:
+            session["access_level"] = "read_only"
+        self.assertEqual(client.post(path, json=data).status_code, 403)
+        with client.session_transaction() as session:
+            session.update(access_level="read_write", allowed_pages=["feature_cancellations"])
+        self.assertEqual(client.post(path, json=data).status_code, 403)
+
+    @patch("app.get_done_recordings_for_month")
+    def test_completed_details_match_all_service_counts(self, recordings):
+        recordings.return_value = [dict(order_id="00123", business_name="אולפן",
+                                        modified_date=reports.local_date("2026-12-03"), music_type="with_music")]
+        for config in (self.all_services["bot"], self.all_services["human"]):
+            row = ["לקוח", "001", "", "123", "00456", "", "", "בוצע"] + [""] * 11
+            row[config["date_col"]-1] = "12/02/2026"
+            self.sheets[config["sheet"]].extend([row, row[:7] + ["ממתין"] + row[8:]])
+        with patch.dict(app.FEATURE_REPORT_SERVICES, self.all_services, clear=True):
+            report = app.get_feature_report_counts("2026-12", use_cache=False)
+        self.assertEqual(report["total"], 6)
+        self.assertEqual(len(report["rows"]), 6)
+        self.assertEqual(report["rows"][0][2], "אולפן")
+        self.assertEqual({r[1] for r in report["rows"][1:3]}, {"BOT", "מוקד"})
 
     def test_number_dedup_across_months_and_forms_retry(self):
         self.assertEqual(app.get_feature_report_counts("2026-12")["total"], 3)

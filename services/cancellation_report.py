@@ -2,10 +2,10 @@
 import re
 from collections import defaultdict
 from datetime import datetime, timedelta
-from io import BytesIO
 
 from gspread.exceptions import WorksheetNotFound
 
+from services.report_excel import text_workbook
 from services.nimbus_sms_sheet import AGENTS, AGENT_HEADERS, CANCEL
 from services.nimbus_recording_sync import order_key
 
@@ -103,37 +103,6 @@ def load_report(book):
 
 
 def report_excel(report, month):
-    from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill, Alignment
-    from openpyxl.utils import get_column_letter
-
-    book = Workbook()
-    sheet = book.active
-    sheet.title = CANCEL
-    sheet.sheet_view.rightToLeft = True
-    sheet.freeze_panes = "A2"
-    for col, width in enumerate((32, 16, 20, 24, 20, 25, 34, 22, 18, 24, 24, 50, 16, 35), 1):
-        sheet.column_dimensions[get_column_letter(col)].width = width
-
-    def append(index, values):
-        for col, value in enumerate(values, 1):
-            cell = sheet.cell(row=index, column=col, value=value)
-            cell.data_type = "s"
-            if cell.row == 1:
-                cell.font = Font(bold=True, color="FFFFFF")
-                cell.fill = PatternFill("solid", fgColor="153964")
-            elif cell.column == 12:
-                cell.alignment = Alignment(wrap_text=True)
-
-    append(1, report["headers"])
-    index = 1
-    for row in report["rows"]:
-        if row["date"].startswith(month):
-            index += 1
-            append(index, row["cells"])
-    if sheet.max_row == 1:
-        raise ValueError("No cancellations for this period")
-    sheet.auto_filter.ref = sheet.dimensions
-    output = BytesIO()
-    book.save(output)
-    return output.getvalue()
+    rows = (r["cells"] for r in report["rows"] if r["date"].startswith(month))
+    return text_workbook(CANCEL, report["headers"], rows,
+                         (32, 16, 20, 24, 20, 25, 34, 22, 18, 24, 24, 50, 16, 35), wrap_column=12)

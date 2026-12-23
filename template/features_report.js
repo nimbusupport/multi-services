@@ -111,6 +111,7 @@ function reportInsights(report) {
 
 function renderReport(report) {
   currentReport = report;
+  showCompletedReport(report);
   reportMonthLabel.textContent = `\u05d7\u05d5\u05d3\u05e9 ${report.month_display}`;
   reportTotal.textContent = report.total;
   reportSummaryTotalChip.textContent = report.total;
@@ -195,6 +196,8 @@ async function loadReport(loadingText = "טוען דוח...") {
   monthFilter.value = month;
   setMessage("\u05d8\u05d5\u05e2\u05df \u05e0\u05ea\u05d5\u05e0\u05d9\u05dd...");
   setReportLoading(true, loadingText);
+  currentReport = null;
+  showCompletedReport(null);
 
   try {
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -377,14 +380,112 @@ function exportRecordingsDetail() {
   );
 }
 
+const completed = id => document.getElementById("completed-" + id);
+const completedTable = document.querySelector(".completed-scroll table");
+const completedSize = 30;
+let completedPage = 0, completedRows = [], sendingReport = false, feedbackTimer;
+
+function showCompletedReport(report) {
+  completed("period").textContent = report?.month_display || "";
+  completed("query").value = "";
+  completed("feature").length = 1;
+  completedTable.tHead.replaceChildren();
+  const header = completedTable.tHead.insertRow();
+  for (const label of report?.headers || []) {
+    const th = document.createElement("th");
+    th.textContent = label;
+    header.append(th);
+  }
+  for (const name of new Set((report?.rows || []).map(row => row[1]))) {
+    completed("feature").add(new Option(name, name));
+  }
+  if (completed("send")) {
+    completed("send").disabled = sendingReport || !report?.rows?.length;
+    completed("feedback").textContent = "";
+  }
+  completedRows = report?.rows || [];
+  completedPage = 0;
+  renderCompletedPage();
+  if (!report) completed("count").textContent = "";
+}
+
+function filterCompleted() {
+  const query = completed("query").value.trim().toLowerCase();
+  const feature = completed("feature").value;
+  completedRows = (currentReport?.rows || []).filter(row =>
+    (!feature || row[1] === feature) && (!query || row.some(x => String(x).toLowerCase().includes(query))));
+  completedPage = 0;
+  renderCompletedPage();
+}
+
+function renderCompletedPage() {
+  const body = completedTable.tBodies[0];
+  body.replaceChildren();
+  const start = completedPage * completedSize;
+  const end = Math.min(start + completedSize, completedRows.length);
+  for (const row of completedRows.slice(start,end)) {
+    const tr = body.insertRow();
+    row.forEach((value, index) => {
+      const cell = tr.insertCell();
+      cell.dir = "auto";
+      if (index === row.length - 1) {
+        const badge = document.createElement("span");
+        badge.className = "feature-done";
+        badge.textContent = value;
+        cell.append(badge);
+      } else cell.textContent = value || "—";
+    });
+  }
+  completed("count").textContent = completedRows.length
+    ? `${start+1}–${end} מתוך ${completedRows.length} ביצועים` : "לא נמצאו ביצועים";
+  completed("prev").disabled = !start;
+  completed("next").disabled = end === completedRows.length;
+  completedTable.parentElement.scrollTop = 0;
+}
+
+completed("prev").onclick = () => { completedPage--; renderCompletedPage(); };
+completed("next").onclick = () => { completedPage++; renderCompletedPage(); };
+completed("query").oninput = completed("feature").onchange = filterCompleted;
+
+if (completed("mail")) completed("mail").onsubmit = async event => {
+  event.preventDefault();
+  const button = completed("send"), notice = completed("feedback");
+  const month = monthFilter.value;
+  if (sendingReport || button.disabled || month !== currentReport?.month) return;
+  sendingReport = button.disabled = true;
+  monthFilter.disabled = loadButton.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  clearTimeout(feedbackTimer);
+  notice.textContent = "";
+  try {
+    const response = await fetch("/features-report-send", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({email: completed("email").value.trim(), month})
+    });
+    if (!response.ok || !(await response.json()).ok) throw new Error();
+    notice.className = "mail-ok";
+    notice.textContent = 'דו"ח נשלח בהצלחה';
+    feedbackTimer = setTimeout(() => { notice.textContent = ""; }, 3000);
+  } catch {
+    notice.className = "mail-error";
+    notice.textContent = "נכשל בשליחת מייל";
+  } finally {
+    sendingReport = false;
+    monthFilter.disabled = loadButton.disabled = false;
+    button.removeAttribute("aria-busy");
+    button.disabled = !currentReport?.rows?.length || !reportLoading.hidden;
+  }
+};
+
 monthFilter.value = currentMonthValue();
-loadButton.addEventListener("click", loadReport);
-monthFilter.addEventListener("change", loadReport);
+loadButton.addEventListener("click", () => loadReport());
+monthFilter.addEventListener("change", () => loadReport());
 exportButton.addEventListener("click", exportReport);
 detailExportButton.addEventListener("click", exportRecordingsDetail);
 trendChart.addEventListener("click", async (event) => {
   const card = event.target.closest(".trend-bar-card");
-  if (!card) {
+  if (!card || sendingReport || !reportLoading.hidden) {
     return;
   }
   await loadReportForMonth(card.dataset.month);

@@ -719,6 +719,18 @@ body.dashboard-page .guide-panel {
   color: #244d7d;
 }
 
+@media (min-width:1161px) {
+  body.dashboard-page .nav-center { container-type:inline-size; }
+  body.dashboard-page .nav-links { gap:clamp(4px, calc(5cqw - 45px), 14px); }
+  body.dashboard-page .nav-link { padding-inline:clamp(4px, calc(2cqw - 14px), 10px); }
+  @container (max-width:970px) {
+    body.dashboard-page .nav-link { font-size:11px; gap:3px; }
+  }
+  @container (max-width:865px) {
+    body.dashboard-page .nav-icon { display:none; }
+  }
+}
+
 @media (max-width: 1380px) {
   .card-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -860,4 +872,17 @@ body.dashboard-page .guide-panel {
   to {
     transform: rotate(360deg);
   }
+}
+
+.feature-done {
+  display:inline-flex;
+  align-items:center;
+  padding:.2em .7em;
+  border-radius:999px;
+  line-height:1.4;
+  font-size:.86em;
+  font-weight:800;
+  color:#11623e;
+  background:#d7f8e7;
+  border:1px solid #90dcb8;
 }

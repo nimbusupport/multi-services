@@ -364,17 +364,17 @@ VISIT_SLOT_START_HOUR = 9
 VISIT_SLOT_END_HOUR = 18
 REPORT_CARDS = [
     {
-        "key": "tickets_monthly_report", "label": "דו\"ח קריאות חודשי", "path": "/tickets-monthly-report",
+        "key": "tickets_monthly_report", "label": "דו\"ח קריאות שירות", "path": "/tickets-monthly-report",
         "theme": "ticket-report", "icon": "chart-line", "badge": "קריאות", "cta": "פתח דו\"ח",
         "pills": ["נימבוס", "מפעל הפיס", "הוט"], "description": "", "details": ["השוואת חודשים", "תיאומי טכנאים"],
     },
     {
-        "key": "features_report", "label": "דוח פיצ'רים", "path": "/features-report",
+        "key": "features_report", "label": "פיצ'רים סטטוס בוצע", "path": "/features-report",
         "theme": "report", "icon": "chart-simple", "badge": "דוחות", "cta": "פתח דוח",
         "pills": [], "description": "מונה חודשי ואפשרויות ייצוא", "details": ["CSV / PDF", "כל השירותים"],
     },
     {
-        "key": "features_status", "label": "סטטוס פיצ'רים", "path": "/features-status",
+        "key": "features_status", "label": "כלל סטטוס פיצ'רים", "path": "/features-status",
         "theme": "lookup", "icon": "magnifying-glass-chart", "badge": "חיפוש", "cta": "פתח חיפוש",
         "pills": [], "description": "חיפוש לקוח מהיר בכל הגיליונות", "details": ["עמוד ישיר", "כל הגיליונות"],
     },
@@ -6950,7 +6950,7 @@ def extract_recording_business_name(filename):
     return re.sub(r"\s+", " ", name).strip()
 
 
-def get_recording_music_type_by_order(spreadsheet, config):
+def get_recording_music_type_by_order(spreadsheet, config, details=None):
     ws = spreadsheet.worksheet(config["category_sheet"])
     rows = ws.get_all_values()[1:]
     order_col = config["order_col"]
@@ -6961,6 +6961,9 @@ def get_recording_music_type_by_order(spreadsheet, config):
         order_id = normalize_recording_order_id(row[order_col - 1] if len(row) >= order_col else "")
         if not order_id:
             continue
+        if details is not None:
+            # Only attach customer information when the order identifies one row.
+            details[order_id] = row if order_id not in details else []
         music_by_order[order_id] = normalize_recording_music_type(
             row[category_col - 1] if len(row) >= category_col else ""
         )
@@ -6968,8 +6971,8 @@ def get_recording_music_type_by_order(spreadsheet, config):
     return music_by_order
 
 
-def get_done_recordings_for_month(selected_month, spreadsheet, config):
-    music_by_order = get_recording_music_type_by_order(spreadsheet, config)
+def get_done_recordings_for_month(selected_month, spreadsheet, config, details=None):
+    music_by_order = get_recording_music_type_by_order(spreadsheet, config, details)
     service = get_drive_service(readonly=True)
     query = (
         f"'{DRIVE_DONE_FOLDER_ID}' in parents and "
@@ -7010,8 +7013,20 @@ def get_done_recordings_for_month(selected_month, spreadsheet, config):
     return recordings
 
 
-def count_done_recordings_from_drive(selected_month, spreadsheet, config):
-    recordings = get_done_recordings_for_month(selected_month, spreadsheet, config)
+COMPLETED_HEADERS = ["תאריך ביצוע", "פיצ׳ר", "שם לקוח", "חפ לקוח", "מס הזמנה נימבוס",
+                     "מס פרויקט הוט", 'מת"ל', "דומיין", "סטטוס"]
+
+
+def completed_row(date, label, row=(), *, order="", name="", agent="", domain=""):
+    from services.cancellation_report import clean_agent
+    cells = list(row[:5]) + [""] * 5
+    return [date.strftime("%d/%m/%Y"), label, cells[0] or name, cells[1], cells[4] or order,
+            cells[3], clean_agent(agent), domain, STATUS_DONE]
+
+
+def count_done_recordings_from_drive(selected_month, spreadsheet, config, details):
+    studio = {}
+    recordings = get_done_recordings_for_month(selected_month, spreadsheet, config, studio)
     result = {
         "count": len(recordings),
         "children": [
@@ -7021,10 +7036,12 @@ def count_done_recordings_from_drive(selected_month, spreadsheet, config):
     }
 
     for recording in recordings:
-        if recording["music_type"] == "with_music":
-            result["children"][0]["count"] += 1
-        else:
-            result["children"][1]["count"] += 1
+        child = result["children"][0 if recording["music_type"] == "with_music" else 1]
+        child["count"] += 1
+        row = studio.get(recording["order_id"], [])
+        details.append(completed_row(recording["modified_date"], config["label"] + " · " + child["label"],
+                                     row, order=recording["order_id"], name=recording["business_name"],
+                                     agent=row[10] if len(row) > 10 else ""))
 
     return result
 
@@ -7092,15 +7109,32 @@ def sms_report_receipts():
     return list(nimbus_reports.receipts(_supabase_request, sms_only=True))
 
 
-def count_sheet_feature_by_month(config, start_month, end_month, spreadsheet, sms_receipts=None):
+def count_sheet_feature_by_month(config, start_month, end_month, spreadsheet, sms_receipts=None, details=None):
     totals = {month_value: 0 for month_value in iter_month_values(start_month, end_month)}
     if config.get("sheet") == CGR_SHEET_NAME:
         if sms_receipts is None:
             sms_receipts = sms_report_receipts()
-        for item in sms_report_completions(spreadsheet, sms_receipts):
+        completions = sms_report_completions(spreadsheet, sms_receipts)
+        cards = {}
+        if details is not None:
+            ids = {item["order_id"] for item in completions if item.get("order_id")
+                   and item["date"].strftime("%Y-%m") in totals}
+            if ids:
+                select = ("id,order_id,order_number,business_id:card->>business_id,business_name:card->>business_name,"
+                          "project:card->>project_number,agent:card->sales_agent->>name,email:card->sales_agent->>email")
+                cards = {c["order_id"]: c for c in nimbus_reports.orders(_supabase_request, select=select)
+                         if c["order_id"] in ids}
+        for item in completions:
             month = item["date"].strftime("%Y-%m")
             if month in totals:
                 totals[month] += 1
+                if details is not None:
+                    card = cards.get(item.get("order_id"), {})
+                    row = [card.get("business_name"), card.get("business_id") or "", "",
+                           card.get("project") or "", card.get("order_number")]
+                    details.append(completed_row(item["date"], config["label"], row,
+                                                 agent=card.get("agent") or card.get("email"),
+                                                 domain=item.get("domain") or ""))
         return totals
     ws = spreadsheet.worksheet(config["sheet"])
     rows = ws.get_all_values()[1:]
@@ -7126,6 +7160,11 @@ def count_sheet_feature_by_month(config, start_month, end_month, spreadsheet, sm
         month_value = done_date.strftime("%Y-%m")
         if month_value in totals:
             totals[month_value] += 1
+            if details is not None:
+                agent, domain = (12, 18) if config["sheet"] == BOT_SHEET_NAME else (11, 16)
+                details.append(completed_row(done_date, config["label"], row,
+                                             agent=row[agent] if len(row) > agent else "",
+                                             domain=row[domain] if len(row) > domain else ""))
 
     return totals
 
@@ -7146,13 +7185,14 @@ def get_feature_report_counts(month_value, use_cache=True, allow_stale_on_error=
         client = get_gspread_client()
         spreadsheet = None
         reports = []
+        details = []
 
         for service_key, config in FEATURE_REPORT_SERVICES.items():
             if spreadsheet is None:
                 spreadsheet = client.open_by_key(SPREADSHEET_ID)
 
             if config.get("source") == "drive_done":
-                recording_counts = count_done_recordings_from_drive(selected_month, spreadsheet, config)
+                recording_counts = count_done_recordings_from_drive(selected_month, spreadsheet, config, details)
                 reports.append({
                     "key": service_key,
                     "label": config["label"],
@@ -7162,7 +7202,7 @@ def get_feature_report_counts(month_value, use_cache=True, allow_stale_on_error=
                 continue
 
             count = count_sheet_feature_by_month(
-                config, selected_month, selected_month, spreadsheet, sms_receipts
+                config, selected_month, selected_month, spreadsheet, sms_receipts, details
             )[selected_month.strftime("%Y-%m")]
 
             reports.append({
@@ -7175,6 +7215,8 @@ def get_feature_report_counts(month_value, use_cache=True, allow_stale_on_error=
             "month": month_value,
             "month_display": selected_month.strftime("%m/%Y"),
             "services": reports,
+            "headers": COMPLETED_HEADERS,
+            "rows": sorted(details, key=lambda row: row[0][:2], reverse=True),
             "total": sum(item["count"] for item in reports),
             "waiting_total": dashboard_services_waiting_total(),
         })
@@ -8974,18 +9016,52 @@ def feature_cancellations_page():
                            can_send=current_user_can_write())
 
 
+def report_mail_parameters():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return None, None
+    email, month = data.get("email"), data.get("month")
+    if (not isinstance(email, str) or not email_address_is_valid(email)
+            or any(c in email for c in ",;<>\r\n") or len(email) > 254
+            or not isinstance(month, str) or (month and not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month))):
+        return None, None
+    return email.strip(), month
+
+
+@app.post("/features-report-send")
+def features_report_send():
+    from services.report_excel import text_workbook
+    if not session.get("logged_in") or not current_user_can_write() or not user_can_access_page("features_report"):
+        return jsonify(ok=False), 403
+    email, month = report_mail_parameters()
+    if not email or not month or month.startswith("0000"):
+        return jsonify(ok=False), 400
+    try:
+        report = get_feature_report_counts(month, allow_stale_on_error=False)
+        if not report["rows"]:
+            return jsonify(ok=False), 400
+        period = report["month_display"]
+        content = text_workbook("פיצ'רים לאחר ביצוע", report["headers"], report["rows"],
+                                (18, 34, 34, 18, 25, 22, 34, 22, 14))
+        send_plain_email(
+            email, f"Nimbus 360 | דוח פיצ'רים שבוצעו – {period}",
+            f"שלום,\n\nמצורף פירוט של {report['total']} פיצ'רים שבוצעו בחודש {period}.\n\nNimbus 360",
+            attachments=[dict(filename=f"Nimbus-Completed-Features-{month}.xlsx", content=content,
+                              maintype="application", subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet")],
+        )
+    except Exception as exc:
+        app.logger.warning("Completed features email failed (%s)", type(exc).__name__)
+        return jsonify(ok=False), 502
+    return jsonify(ok=True)
+
+
 @app.post("/feature-cancellations-send")
 def feature_cancellations_send():
     from services.cancellation_report import load_report, report_excel
     if not session.get("logged_in") or not current_user_can_write() or not user_can_access_page("feature_cancellations"):
         return jsonify(ok=False), 403
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify(ok=False), 400
-    email, month = data.get("email"), data.get("month")
-    if (not isinstance(email, str) or not email_address_is_valid(email)
-            or any(c in email for c in ",;<>\r\n") or len(email) > 254
-            or not isinstance(month, str) or (month and not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month))):
+    email, month = report_mail_parameters()
+    if not email:
         return jsonify(ok=False), 400
     period = f"{month[5:]}/{month[:4]}" if month else "כל החודשים"
     try:
@@ -9025,7 +9101,8 @@ def features_report_page():
     if not session.get("logged_in"):
         return redirect(url_for("login"))
 
-    return render_template("features_report.html", current_user=session.get("username", ""))
+    return render_template("features_report.html", current_user=session.get("username", ""),
+                           can_send=current_user_can_write())
 
 
 @app.route("/features-status")
@@ -9137,7 +9214,9 @@ def features_report_data():
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
 
-    return jsonify({"ok": True, "report": report})
+    response = jsonify(ok=True, report=report)
+    response.cache_control.no_store = True
+    return response
 
 
 @app.route("/features-report-export")

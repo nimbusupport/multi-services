@@ -93,10 +93,10 @@ def sms_completions(receipts, allocations):
     return completed
 
 
-def orders(request):
+def orders(request, *, select=CARD_SELECT):
     cursor = "0"
     while cursor is not None:
-        rows, cursor = inbox.page(request, cursor, limit=500, select=CARD_SELECT)
+        rows, cursor = inbox.page(request, cursor, limit=500, select=select)
         yield from rows
 
 

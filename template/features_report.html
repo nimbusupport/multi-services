@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>דו"ח פיצ'רים חודשי</title>
+  <title>פיצ'רים לאחר ביצוע</title>
   <link rel="icon" type="image/jpeg" href="/favicon/favicon.jpg">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap">
-  <link rel="stylesheet" href="/home.css">
-  <link rel="stylesheet" href="/features_report.css?v=20261112-2">
+  <link rel="stylesheet" href="/home.css?v=20261223-7">
+  <link rel="stylesheet" href="/features_report.css?v=20261223-8">
 </head>
 <body class="dashboard-page features-report-page">
   {% set active_nav = "report" %}
@@ -24,7 +24,7 @@
           <span>חזרה לכרטיס הדוחות</span>
         </a>
         <p class="features-kicker">דו"ח פיצ'רים חודשי</p>
-        <h1>דו"ח הפיצ'רים ידני</h1>
+        <h1>פיצ'רים לאחר ביצוע</h1>
         <p class="features-subtitle">
           מעקב חודשי אחר כל הפיצ'רים שבוצעו, עם תצוגת KPI, פילוח שירותים, השוואת חודשים וייצוא מהיר ל־CSV או PDF.
         </p>
@@ -164,6 +164,34 @@
       </section>
     </section>
 
+    <section class="surface report-table-surface completed-list" aria-labelledby="completed-title">
+      <div class="section-head">
+        <h2 id="completed-title">רשימת פיצ'רים שבוצעו</h2>
+        <span class="section-chip" id="completed-period"></span>
+      </div>
+      {% if can_send %}
+      <form id="completed-mail">
+        <label for="completed-email">שליחת הדוח החודשי במייל</label>
+        <input id="completed-email" type="email" dir="ltr" placeholder="name@example.com" maxlength="254" required>
+        <button class="toolbar-btn" id="completed-send" type="submit" disabled><i class="fa-solid fa-paper-plane"></i> שלח</button>
+        <span id="completed-feedback" role="status"></span>
+      </form>
+      {% endif %}
+      <div class="completed-filters">
+        <label>פיצ'ר <select id="completed-feature"><option value="">כל הפיצ'רים</option></select></label>
+        <label>חיפוש <input id="completed-query" type="search" placeholder="לקוח, הזמנה, מת״ל או דומיין"></label>
+        {% if can_send %}<small>קובץ ה־Excel כולל את כל הביצועים בחודש התצוגה.</small>{% endif %}
+      </div>
+      <div class="completed-scroll" tabindex="0">
+        <table class="report-table"><thead></thead><tbody></tbody></table>
+      </div>
+      <div class="completed-pages">
+        <button type="button" id="completed-prev" class="toolbar-btn secondary" disabled>הקודם</button>
+        <span id="completed-count" aria-live="polite"></span>
+        <button type="button" id="completed-next" class="toolbar-btn secondary" disabled>הבא</button>
+      </div>
+    </section>
+
     <section class="surface trend-surface" aria-labelledby="trend-title">
       <div class="section-head">
         <div>
@@ -181,6 +209,6 @@
   </main>
 
   <script src="/nav.js"></script>
-  <script src="/features_report.js"></script>
+  <script src="/features_report.js?v=20261223-7"></script>
 </body>
 </html>
