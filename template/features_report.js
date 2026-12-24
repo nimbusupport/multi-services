@@ -451,8 +451,9 @@ if (completed("mail")) completed("mail").onsubmit = async event => {
   event.preventDefault();
   const button = completed("send"), notice = completed("feedback");
   const month = monthFilter.value;
+  const feature = completed("feature");
   if (sendingReport || button.disabled || month !== currentReport?.month) return;
-  sendingReport = button.disabled = true;
+  sendingReport = button.disabled = feature.disabled = true;
   monthFilter.disabled = loadButton.disabled = true;
   button.setAttribute("aria-busy", "true");
   clearTimeout(feedbackTimer);
@@ -461,7 +462,7 @@ if (completed("mail")) completed("mail").onsubmit = async event => {
     const response = await fetch("/features-report-send", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({email: completed("email").value.trim(), month})
+      body: JSON.stringify({email: completed("email").value.trim(), month, feature: feature.value})
     });
     if (!response.ok || !(await response.json()).ok) throw new Error();
     notice.className = "mail-ok";
@@ -471,7 +472,7 @@ if (completed("mail")) completed("mail").onsubmit = async event => {
     notice.className = "mail-error";
     notice.textContent = "נכשל בשליחת מייל";
   } finally {
-    sendingReport = false;
+    sendingReport = feature.disabled = false;
     monthFilter.disabled = loadButton.disabled = false;
     button.removeAttribute("aria-busy");
     button.disabled = !currentReport?.rows?.length || !reportLoading.hidden;

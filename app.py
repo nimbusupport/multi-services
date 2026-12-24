@@ -9062,16 +9062,22 @@ def features_report_send():
     email, month = report_mail_parameters()
     if not email or not month or month.startswith("0000"):
         return jsonify(ok=False), 400
+    feature = request.get_json().get("feature", "")
+    if not isinstance(feature, str):
+        return jsonify(ok=False), 400
     try:
         report = get_feature_report_counts(month, allow_stale_on_error=False)
-        if not report["rows"]:
+        rows = [row for row in report["rows"] if not feature or row[1] == feature]
+        if not rows:
             return jsonify(ok=False), 400
         period = report["month_display"]
-        content = text_workbook("פיצ'רים לאחר ביצוע", report["headers"], report["rows"],
+        title = f"דוח ביצועים – {feature}" if feature else "דוח פיצ'רים שבוצעו"
+        scope = f"הפיצ'ר {feature}" if feature else "כל הפיצ'רים"
+        content = text_workbook("פיצ'רים לאחר ביצוע", report["headers"], rows,
                                 (18, 34, 34, 18, 25, 22, 34, 22, 14))
         send_plain_email(
-            email, f"Nimbus 360 | דוח פיצ'רים שבוצעו – {period}",
-            f"שלום,\n\nמצורף פירוט של {report['total']} פיצ'רים שבוצעו בחודש {period}.\n\nNimbus 360",
+            email, f"Nimbus 360 | {title} – {period}",
+            f"שלום,\n\nמצורף דוח עבור {scope} לחודש {period}.\nסך הביצועים בדוח הוא {len(rows)}.\n\nNimbus 360",
             attachments=[dict(filename=f"Nimbus-Completed-Features-{month}.xlsx", content=content,
                               maintype="application", subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet")],
         )

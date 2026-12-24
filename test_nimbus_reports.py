@@ -75,6 +75,23 @@ class NimbusReportTests(unittest.TestCase):
         file, = send.call_args.kwargs["attachments"]
         sheet = load_workbook(BytesIO(file["content"])).active
         self.assertEqual([[v or "" for v in row] for row in sheet.values], [report["headers"], *report["rows"]])
+        send.reset_mock()
+        bot_rows = [row.copy() for row in report["rows"][:2]]
+        for row in bot_rows:
+            row[1] = "BOT"
+        mixed = {**report, "rows": report["rows"] + bot_rows, "total": 5}
+        with patch.object(app, "get_feature_report_counts", return_value=mixed):
+            for invalid in ("unknown", None, []):
+                self.assertEqual(client.post(path, json={**data, "feature": invalid}).status_code, 400)
+            send.assert_not_called()
+            self.assertTrue(client.post(path, json={**data, "feature": "BOT"}).json["ok"])
+            self.assertIn("BOT", send.call_args.args[1])
+            self.assertIn("הוא 2.", send.call_args.args[2])
+            filtered = load_workbook(BytesIO(send.call_args.kwargs["attachments"][0]["content"])).active
+            self.assertEqual([[v or "" for v in row] for row in list(filtered.values)[1:]], bot_rows)
+            self.assertTrue(client.post(path, json={**data, "feature": ""}).json["ok"])
+            full = load_workbook(BytesIO(send.call_args.kwargs["attachments"][0]["content"])).active
+            self.assertEqual(full.max_row, 6)
         send.side_effect = RuntimeError()
         self.assertEqual(client.post(path, json=data).status_code, 502)
         with client.session_transaction() as session:
