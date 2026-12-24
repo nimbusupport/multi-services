@@ -170,7 +170,7 @@ async function refreshBotCustomers() {
       <td><bdi dir="ltr"></bdi></td>
       <td>
         <button class="status-btn waiting" data-row="${c.row}">
-          סטטוס ממתין
+          בוצע
         </button>
       </td>
     `;
