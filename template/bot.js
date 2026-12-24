@@ -3,6 +3,11 @@ let loadingBotCustomers = false;
 let activeWarning = null;
 let hideHistoryTimer;
 const historyPanel = document.getElementById("did-history");
+const copyIcon = `
+  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+    <rect x="8" y="8" width="13" height="13" rx="2"/>
+    <path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1"/>
+  </svg>`;
 
 function hideHistory() {
   clearTimeout(hideHistoryTimer);
@@ -59,10 +64,7 @@ function showHistory(warning, businesses) {
     entry.innerHTML = `
       <div><bdi></bdi><div class="previous-domain">דומיין עסק: <bdi>בבדיקה…</bdi></div></div><small></small>
       <button type="button" class="copy-business" title="העתקת שם העסק">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <rect x="8" y="8" width="13" height="13" rx="2"/>
-          <path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1"/>
-        </svg>
+        ${copyIcon}
       </button>`;
     entry.querySelector("bdi").textContent = name;
     const feedback = entry.querySelector("small");
@@ -167,7 +169,10 @@ async function refreshBotCustomers() {
     tr.innerHTML = `
       <td></td>
       <td class="bot-domain"></td>
-      <td><bdi dir="ltr"></bdi></td>
+      <td><span class="bot-did" dir="ltr">
+        <bdi dir="ltr"></bdi>
+        <button class="copy-did" type="button" title="העתקת מספר DID">${copyIcon}</button>
+      </span></td>
       <td>
         <button class="status-btn waiting" data-row="${c.row}">
           בוצע
@@ -178,6 +183,19 @@ async function refreshBotCustomers() {
     tr.sheetRow = c.row;
     tr.cells[0].textContent = c.name;
     tr.querySelector("bdi").textContent = c.did;
+    const copyDid = tr.querySelector(".copy-did");
+    copyDid.setAttribute("aria-label", `העתקת מספר DID ${c.did}`);
+    let resetCopy;
+    copyDid.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(c.did);
+        copyDid.textContent = "✓";
+        clearTimeout(resetCopy);
+        resetCopy = setTimeout(() => { copyDid.innerHTML = copyIcon; }, 1500);
+      } catch {
+        alert("העתקת המספר נכשלה. אפשר לסמן את המספר ולהעתיק ידנית.");
+      }
+    };
     if (c.did_in_use) {
       const warning = document.createElement("button");
       warning.type = "button";

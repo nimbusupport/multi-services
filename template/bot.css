@@ -153,7 +153,20 @@ body{
   font-weight: 600;
 }
 
-.copy-business {
+.bot-did {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
+}
+
+.copy-did {
+  width: 31px;
+  height: 31px;
+  box-sizing: border-box;
+}
+
+.copy-business, .copy-did {
   display: grid;
   place-items: center;
   padding: 7px;
