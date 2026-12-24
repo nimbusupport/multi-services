@@ -105,7 +105,7 @@ def find(request, query, *, single=False):
     return [summary(row, row["card"]) for row in rows]
 
 
-def recording_domains(request, suffixes):
+def domains_by_suffix(request, suffixes):
     if not suffixes:
         return {}
     rows = request("GET", TABLE, params={
@@ -115,7 +115,7 @@ def recording_domains(request, suffixes):
     domains = {}
     for row in rows:
         suffix = row["order_suffix"]
-        # A recording filename has no year. Don't guess between different orders.
+        # A suffix has no year. Don't guess between different orders.
         if suffix in domains:
             domains[suffix] = ""
             continue

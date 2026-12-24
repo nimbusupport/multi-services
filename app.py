@@ -10721,7 +10721,7 @@ def recordings_data():
     missing = [order_id for order_id, domain in domain_by_order.items() if not domain]
     if missing:
         try:
-            domain_by_order.update(nimbus_order_inbox.recording_domains(_supabase_request, missing))
+            domain_by_order.update(nimbus_order_inbox.domains_by_suffix(_supabase_request, missing))
         except (requests.RequestException, RuntimeError, ValueError) as exc:
             app.logger.warning("Nimbus recording domain lookup failed (%s)", type(exc).__name__)
 
@@ -11608,40 +11608,25 @@ def create_sms():
 
 
 
-def get_bot_customers():
+def get_bot_customers(include_domains=False):
 
     client = get_gspread_client()
     ws = client.open_by_key(SPREADSHEET_ID).worksheet(BOT_SHEET_NAME)
 
-    data = ws.get_all_values()
+    customers = nimbus_bot_sync.pending_customers(ws)
 
-    customers = []
-
-    if not data or len(data) < 2:
-        return customers
-
-    rows = data[1:]
-
-    for i, row in enumerate(rows, start=2):
-
-        name = row[0].strip() if len(row) >= 1 else ""
-        client_id = row[1].strip() if len(row) >= 2 else ""
-        did = row[14].strip() if len(row) >= 15 else ""
-        done = row[15].strip().lower() if len(row) >= 16 else ""
-
-        if did and done != "true":
-
-            if not did.startswith("0"):
-                did = "0" + did
-
-            customers.append({
-                "row": i,
-                "name": name,
-                "client_id": client_id,
-                "did": did,
-                "domain": "",
-                "status": "ממתין"
-            })
+    if include_domains and supabase_ticketing_enabled():
+        try:
+            businesses = customers + [
+                previous for customer in customers for previous in customer["previous_businesses"]
+            ]
+            domains = nimbus_bot_sync.pending_domains(
+                _supabase_request, (business["order_number"] for business in businesses),
+            )
+            for business in businesses:
+                business["domain"] = domains.get(business["order_number"]) or business["domain"]
+        except (requests.RequestException, RuntimeError, ValueError) as exc:
+            app.logger.warning("Nimbus bot domain lookup failed (%s)", type(exc).__name__)
 
     return customers
 
@@ -11773,7 +11758,7 @@ def get_human_service_customers(include_domains=False):
 def bot_data():
     register_service_activity("bot")
 
-    customers = get_bot_customers()
+    customers = get_bot_customers(include_domains=True)
 
     return jsonify({
         "count": len(customers),

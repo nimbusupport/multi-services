@@ -5,6 +5,55 @@ from services import nimbus_bot_sync as bot
 
 
 class BotSyncTests(unittest.TestCase):
+    def test_pending_did_color_and_original_sheet_row(self):
+        sheet = Mock(title="Bot")
+
+        def did_row(number, color, done="FALSE"):
+            return {"values": [
+                {"formattedValue": number, "effectiveFormat": {"backgroundColor": color}},
+                {"formattedValue": done},
+            ]}
+
+        sheet.spreadsheet.fetch_sheet_metadata.return_value = {"sheets": [{"data": [
+            {"rowData": [{"values": [{"formattedValue": "עסק קודם"}]},
+                         {"values": [{"formattedValue": "יולק"}]}]},
+            {"startColumn": 4, "rowData": [{"values": [{"formattedValue": "12345"}]},
+                                           {"values": [{"formattedValue": "86570"}]}]},
+            {"startColumn": 18, "rowData": [{"values": [{"formattedValue": "4512"}]}]},
+            {"startColumn": 14, "rowData": [
+                did_row("73-2147696", {}, "TRUE"),
+                did_row("732081659", {"red": .72, "green": .88, "blue": .80}),
+                did_row("0732147696", {"red": 1}),
+                did_row("123", {"red": 1}, "TRUE"),
+                did_row("456", {"red": 1, "green": .8, "blue": .6}),
+            ]},
+        ]}]}
+        rows = bot.pending_customers(sheet)
+        self.assertEqual([(r["row"], r["did"], r["did_in_use"]) for r in rows], [
+            (3, "0732081659", False), (4, "0732147696", True), (6, "0456", False),
+        ])
+        self.assertEqual((rows[0]["name"], rows[0]["order_number"]), ("יולק", "86570"))
+        self.assertEqual(rows[0]["previous_businesses"], [])
+        self.assertEqual(rows[1]["previous_businesses"], [
+            {"name": "עסק קודם", "row": 2, "order_number": "12345", "domain": "4512"},
+        ])
+
+    def test_pending_domains_prefer_nimbus_edit_and_handle_sheet_numbers(self):
+        request = Mock()
+        request.return_value.json.return_value = [
+            {"order_suffix": "86570", "customer_domain": "6681", "domain_number": "old"},
+            {"order_suffix": "01234", "customer_domain": None, "domain_number": "5210"},
+            {"order_suffix": "45678", "customer_domain": "accepted"},
+            {"order_suffix": "55555", "customer_domain": "1111"},
+            {"order_suffix": "55555", "customer_domain": "2222"},
+        ]
+        numbers = ["86570", "86570", "1234", "45678", "55555", "", "invalid"]
+        domains = bot.pending_domains(request, numbers)
+        self.assertEqual(domains, {"86570": "6681", "1234": "5210", "45678": "", "55555": ""})
+        request.assert_called_once()
+        self.assertEqual(request.call_args.kwargs["params"]["order_suffix"],
+                         "in.(01234,1234,45678,55555,86570)")
+
     def test_bot_checkbox_sync_only_completes_matching_pending_bot_features(self):
         sheet, book, request = Mock(), Mock(), Mock()
         header = ["", "מס הזמנה נימבוס"] + [""] * 10 + ["CheckBox"]

@@ -40,6 +40,7 @@ body{
 }
 
 .table-card{
+  overflow-x:auto;
   background:#f7f5ef;
   border-radius:14px;
   padding:10px;
@@ -92,6 +93,79 @@ body{
 .status-btn.done{
   background:#2f9869;
   color:#fff;
+}
+
+.did-warning {
+  border: 0;
+  color: #971c21;
+  background: #fff0ee;
+  border-inline-start: 4px solid #c92730;
+  border-radius: 8px;
+  padding: 8px 12px;
+  line-height: 1.5;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: start;
+}
+
+.customers-table td:nth-child(3) {
+  white-space: nowrap;
+}
+
+.customers-table .did-warning {
+  cursor: help;
+  font-family: inherit;
+  display: inline-block;
+  margin-inline-start: 10px;
+  padding: 4px 8px;
+  vertical-align: middle;
+}
+
+#did-history {
+  position: fixed;
+  z-index: 1350;
+  box-sizing: border-box;
+  width: min(340px, calc(100vw - 16px));
+  max-height: 45vh;
+  overflow: auto;
+  padding: 14px;
+  background: #fff;
+  border: 1px solid #d9d4c7;
+  border-radius: 12px;
+  box-shadow: 0 8px 26px #20251f30;
+  font-size: 14px;
+}
+
+.did-businesses > div {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid #ebe6dc;
+  margin-top: 8px;
+  padding-top: 8px;
+  overflow-wrap: anywhere;
+}
+
+.previous-domain {
+  margin-top: 4px;
+  color: #176542;
+  font-weight: 600;
+}
+
+.copy-business {
+  display: grid;
+  place-items: center;
+  padding: 7px;
+  color: #176542;
+  background: #e6f5ec;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+#bot-confirm-warning {
+  margin-bottom: 14px;
 }
 
 .empty{

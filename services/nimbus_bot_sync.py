@@ -69,6 +69,74 @@ def bot_orders(cards):
     return service_orders(cards, BOT_SKUS)
 
 
+def pending_customers(sheet):
+    # Read the displayed DID and its effective (including conditional) color together.
+    title = sheet.title.replace("'", "''")
+    metadata = sheet.spreadsheet.fetch_sheet_metadata(params={
+        "ranges": [f"'{title}'!{columns}" for columns in ("A2:B", "E2:E", "O2:P", "S2:S")],
+        "fields": "sheets(data(startColumn,rowData(values(formattedValue,effectiveFormat(backgroundColor)))))",
+    })
+    grids = {grid.get("startColumn", 0): grid.get("rowData", [])
+             for grid in metadata["sheets"][0]["data"]}
+
+    def cell(column, index, offset=0):
+        rows = grids.get(column, [])
+        values = rows[index].get("values", []) if index < len(rows) else []
+        return values[offset] if offset < len(values) else {}
+
+    customers = []
+    completed = defaultdict(list)
+    for index in range(len(grids[14])):
+        did_cell = cell(14, index)
+        did = did_cell.get("formattedValue", "").strip()
+        done = cell(14, index, 1).get("formattedValue", "").strip().lower()
+        if not did:
+            continue
+        name = cell(0, index).get("formattedValue", "").strip()
+        order_number = cell(4, index).get("formattedValue", "").strip()
+        number = re.sub(r"\D", "", did).lstrip("0")
+        if done == "true":
+            if number and name:
+                completed[number].append({
+                    "name": name, "row": index + 2, "order_number": order_number,
+                    "domain": cell(18, index).get("formattedValue", "").strip(),
+                })
+            continue
+        color = did_cell.get("effectiveFormat", {}).get("backgroundColor", {})
+        in_use = color.get("red", 0) >= 0.8 and max(color.get("green", 0), color.get("blue", 0)) <= 0.3
+        customers.append({
+            "row": index + 2,
+            "name": name,
+            "client_id": cell(0, index, 1).get("formattedValue", "").strip(),
+            "order_number": order_number,
+            "did": did if did.startswith("0") else "0" + did,
+            "did_in_use": in_use,
+            "previous_businesses": list(reversed(completed[number])) if in_use else [],
+            "domain": "",
+            "status": "ממתין",
+        })
+    return customers
+
+
+def pending_domains(request, numbers):
+    # Sheets can drop leading zeros from the order number in column E.
+    variants = {}
+    for number in numbers:
+        key = order_key(number)
+        if key:
+            variants[number] = {number.rsplit("-", 1)[-1], key, key.zfill(5)}
+    suffixes = sorted({suffix for values in variants.values() for suffix in values})
+    domains = {}
+    for start in range(0, len(suffixes), 100):
+        domains.update(nimbus_order_inbox.domains_by_suffix(request, suffixes[start:start + 100]))
+    result = {}
+    for number, values in variants.items():
+        matches = values.intersection(domains)
+        if len(matches) == 1:
+            result[number] = domains[matches.pop()]
+    return result
+
+
 def append_missing(spreadsheet, worksheet, orders, *, human=False, dry_run=False):
     if not orders:
         return 0

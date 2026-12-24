@@ -33,9 +33,15 @@
     <div id="empty-message" class="empty" style="display:none">אין לקוחות בהמתנה</div>
   </div>
 
+  <aside id="did-history" hidden aria-label="היסטוריית שימוש במספר">
+    <strong>עסקים קודמים עם אותו DID לפי הגיליון</strong>
+    <div class="did-businesses" aria-live="polite"></div>
+  </aside>
+
   <div id="bot-confirm-modal" class="confirm-modal" style="display:none">
     <div class="confirm-card">
       <h3>Are you sure?</h3>
+      <div id="bot-confirm-warning" class="did-warning" role="alert" hidden></div>
       <p>Do you want to mark this BOT row as Done?</p>
       <div class="confirm-actions">
         <button id="bot-confirm-no" class="confirm-btn ghost" type="button">No</button>
