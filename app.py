@@ -8249,7 +8249,10 @@ def nimbus_customer_recordings(order_number, file_id=None):
                 found_done = True
             recordings.append({
                 "name": item["name"],
-                "url": url_for("nimbus_customer_recordings", order_number=order_number, file_id=item["id"]),
+                "preview": 0 < int(item.get("size") or 0) <= nimbus_recordings.PREVIEW_LIMIT,
+                # Opening the player uses POST, but only the GET route contains the file ID.
+                "url": url_for("nimbus_customer_recordings", _method="GET",
+                               order_number=order_number, file_id=item["id"]),
             })
         completed = bool(selected and selected.get("completed"))
         warning = None

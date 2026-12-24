@@ -1,13 +1,17 @@
 """Read order-specific audio from the studio inbox and its Done folder."""
 
+import io
 import os
 import re
+import struct
+import wave
 from urllib.parse import quote
 
 from flask import Response
 
 
 AUDIO_TYPES = {"audio/wav", "audio/x-wav", "audio/wave", "audio/mpeg", "audio/mp4", "audio/ogg"}
+PREVIEW_LIMIT = 2 * 1024 * 1024
 
 
 def matches(item, folders, order_number):
@@ -34,7 +38,7 @@ def find(files, folders, order_number):
     while True:
         page = files.list(
             q=f"({parents}) and trashed=false and mimeType contains 'audio/'",
-            fields="nextPageToken,files(id,name,mimeType,parents)", pageSize=1000,
+            fields="nextPageToken,files(id,name,mimeType,parents,size)", pageSize=1000,
             pageToken=token, orderBy="modifiedTime desc",
         ).execute()
         for item in page.get("files", []):
@@ -46,8 +50,47 @@ def find(files, folders, order_number):
             break
 
 
+def browser_audio(data):
+    """Decode telephone G.711 WAVs for browsers that only support PCM WAV."""
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return data
+    offset = 12
+    fmt = None
+    while offset + 8 <= len(data):
+        tag, length = struct.unpack_from("<4sI", data, offset)
+        offset += 8
+        if offset + length > len(data):
+            break
+        if tag == b"fmt " and length >= 16:
+            fmt = struct.unpack_from("<HHI8x", data, offset)
+        if tag == b"data" and fmt:
+            codec, channels, rate = fmt
+            if codec not in (6, 7) or channels not in (1, 2) or not 0 < rate <= 192000:
+                break
+            import audioop
+            decode = audioop.ulaw2lin if codec == 7 else audioop.alaw2lin
+            output = io.BytesIO()
+            with wave.open(output, "wb") as wav:
+                wav.setparams((channels, 2, rate, 0, "NONE", "not compressed"))
+                wav.writeframes(decode(data[offset:offset + length], 2))
+            return output.getvalue()
+        offset += length + length % 2
+    return data
+
+
 def audio_response(files, item, request, *, download):
     size = int(item["size"])
+    if not download and request.args.get("preview") == "1" and 0 < size <= PREVIEW_LIMIT:
+        data = files.get_media(fileId=item["id"]).execute()
+        if len(data) != size:
+            raise ValueError("Incomplete recording")
+        mime = item["mimeType"]
+        if mime in {"audio/wav", "audio/x-wav", "audio/wave"}:
+            data = browser_audio(data)
+            mime = "audio/wav"
+        return Response(data, mimetype=mime, headers={
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        })
     start, stop = 0, size
     partial = "Range" in request.headers
     if partial:

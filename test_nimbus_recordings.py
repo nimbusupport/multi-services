@@ -1,4 +1,7 @@
+import io
+import struct
 import unittest
+import wave
 from unittest.mock import Mock, patch
 
 import app as application
@@ -102,6 +105,21 @@ class CustomerRecordingTests(unittest.TestCase):
         self.assertEqual(params["pageToken"], "next")
         self.files.get_media.assert_not_called()
 
+    def test_post_player_links_to_audio_file_not_json_list(self):
+        item, = self.open_player([self.item], read_only=True).get_json()["recordings"]
+        self.assertEqual(item["url"], self.path + "/sample_1")
+        self.files.get.return_value.execute.return_value = self.item
+        media = self.files.get_media.return_value
+        media.headers = {}
+        media.execute.return_value = b"0123456789"
+        suffix = item["url"][len(self.path):]
+        for query in ("?preview=1", "?download=1"):
+            response = self.get(suffix + query)
+            self.assertEqual(response.mimetype, "audio/wav")
+            self.assertEqual(response.data, b"0123456789")
+        self.assertIn("attachment", response.headers["Content-Disposition"])
+        self.assertTrue(response.headers["Content-Disposition"].endswith(".wav"))
+
     def test_only_authorized_order_and_audio_files(self):
         self.assertEqual(self.get(logged_in=False).status_code, 401)
         self.card.assert_not_called()
@@ -129,3 +147,23 @@ class CustomerRecordingTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         self.assertIn("attachment", result.headers["Content-Disposition"])
         self.assertEqual(result.data, b"0123456789")
+
+    def test_short_mulaw_preview_decodes_without_modifying_download(self):
+        fmt = struct.pack("<HHIIHHH", 7, 2, 44100, 88200, 2, 8, 0)
+        body = (b"WAVEfmt " + struct.pack("<I", len(fmt)) + fmt +
+                b"fact\x04\0\0\0\x02\0\0\0data\x04\0\0\0\xff\x7f\x00\x80")
+        original = b"RIFF" + struct.pack("<I", len(body)) + body
+        item = {**self.item, "size": str(len(original))}
+        self.files.list.return_value.execute.return_value = {"files": [item]}
+        self.assertTrue(self.get().get_json()["recordings"][0]["preview"])
+        self.files.get.return_value.execute.return_value = item
+        media = self.files.get_media.return_value
+        media.headers = {}
+        media.execute.return_value = original
+        response = self.get("/sample_1?preview=1")
+        self.assertNotIn("Range", media.headers)
+        self.assertEqual(response.mimetype, "audio/wav")
+        with wave.open(io.BytesIO(response.data)) as wav:
+            self.assertEqual(wav.getparams()[:4], (2, 2, 44100, 2))
+            self.assertEqual(struct.unpack("<4h", wav.readframes(2)), (0, 0, -32124, 32124))
+        self.assertEqual(self.get("/sample_1?download=1&preview=1").data, original)

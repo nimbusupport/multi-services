@@ -280,7 +280,8 @@
       list.replaceChildren();
     });
 
-    function addRecording(recording, index) {
+    async function addRecording(recording, index) {
+      const { signal } = controller;
       const entry = template.content.firstElementChild.cloneNode(true);
       const name = entry.querySelector(".recording-name");
       const audio = entry.querySelector("audio");
@@ -297,9 +298,43 @@
           if (other !== audio) other.pause();
         }
       });
-      audio.addEventListener("error", () => { entry.querySelector(".recording-error").hidden = false; });
-      audio.src = recording.url;
       list.append(entry);
+      const message = entry.querySelector(".recording-error");
+      const originalError = message.textContent;
+      audio.addEventListener("error", () => {
+        if (signal.aborted) return;
+        if (audio.src.startsWith("blob:")) {
+          audio.src = recording.url;
+          audio.preload = "metadata";
+          return;
+        }
+        message.textContent = originalError;
+        message.hidden = false;
+      });
+      if (!recording.preview) {
+        audio.src = recording.url;
+        return;
+      }
+
+      // Fetch short clips once. Seeking then stays local to the player.
+      message.textContent = "טוען את קובץ ההקלטה…";
+      message.hidden = false;
+      try {
+        const response = await fetch(recording.url + "?preview=1", { signal, cache: "no-store" });
+        if (!response.ok || !response.headers.get("Content-Type")?.startsWith("audio/")) {
+          throw new Error("Recording preview unavailable");
+        }
+        const blob = await response.blob();
+        if (signal.aborted) return;
+        const url = URL.createObjectURL(blob);
+        signal.addEventListener("abort", () => URL.revokeObjectURL(url), { once: true });
+        audio.preload = "metadata";
+        audio.src = url;
+      } catch {
+        if (!signal.aborted) audio.src = recording.url;
+      } finally {
+        message.hidden = true;
+      }
     }
 
     for (const button of main.querySelectorAll("[data-open-recordings]")) {
