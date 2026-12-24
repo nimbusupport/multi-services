@@ -11,6 +11,11 @@
 </head>
 <body class="dashboard-page sms-page">
 
+<dialog id="sms-loading" aria-labelledby="sms-loading-label" closedby="none">
+  <span class="sms-spinner" aria-hidden="true"></span>
+  <strong id="sms-loading-label" role="status"></strong>
+</dialog>
+
 <div id="appNoticeRegion" class="app-notice-region" aria-live="polite" aria-atomic="false"></div>
 
 {% set active_nav = "sms" %}
@@ -45,46 +50,46 @@
 
 <div class="toolbar-sticky">
 <div class="toolbar card">
-<button class="btn-blue" onclick="loadData()">
+<button class="btn-blue" onclick="runSmsAction(loadData)">
 <span class="dot dot-blue"></span>
 Start Load
 </button>
 
-<button class="btn-blue" onclick="fireberryFillAll()">
+<button class="btn-blue" onclick="runSmsAction(fireberryFillAll)">
 <span class="dot dot-blue"></span>
 Fireberry Sync
 </button>
 
-<button class="btn-amber" onclick="exportSelected()">
+<button class="btn-amber" onclick="runSmsAction(exportSelected)">
 <span class="dot dot-amber"></span>
 CSV Download
 </button>
 
 <button class="btn-ghost" onclick="selectAll(true)">Select All</button>
 <button class="btn-ghost" onclick="selectAll(false)">Clear Selection</button>
-<button type="button" class="btn-ghost" id="draft-selected" onclick="draftSelected(this)" title="העברת ההזמנות המסומנות לטיוטות" disabled>Draft</button>
+<button type="button" class="btn-ghost" id="draft-selected" onclick="runSmsAction(draftSelected, this)" title="העברת ההזמנות המסומנות לטיוטות" disabled>Draft</button>
 
-<button class="btn-ghost" onclick="openInforuLog()">
+<button class="btn-ghost" onclick="runSmsAction(openInforuLog)">
 <span class="dot dot-blue"></span>
 Open Inforu Log
 </button>
 
-<button id="sms-status-done" class="btn-green" onclick="markDoneSelected()" title="סימון שירות שכבר הוקם כבוצע, ללא הקצאת מספר">
+<button id="sms-status-done" class="btn-green" onclick="runSmsAction(markDoneSelected)" title="סימון שירות שכבר הוקם כבוצע, ללא הקצאת מספר">
 <span class="dot dot-green"></span>
 Status Done
 </button>
 
-<button class="btn-green" onclick="createSMS()">
+<button class="btn-green" onclick="runSmsAction(createSMS)">
 <span class="dot dot-green"></span>
 Create SMS
 </button>
 
-<button class="btn-blue" onclick="sendInforuMail()">
+<button class="btn-blue" onclick="runSmsAction(sendInforuMail)">
 <span class="dot dot-blue"></span>
 Inforu Mail
 </button>
 
-<button class="btn-start-create" onclick="startCreateFlow()">
+<button class="btn-start-create" onclick="runSmsAction(startCreateFlow)">
 <span class="dot dot-green"></span>
 START Create
 </button>
@@ -121,13 +126,13 @@ Fireberry Sync לטעינת לקוחות.
 
 <div class="sms-lookup card">
 <div class="lookup-title">בדיקת Domain שנוצר</div>
-<form class="lookup-row" onsubmit="event.preventDefault(); lookupSmsDomain()">
+<form class="lookup-row" onsubmit="event.preventDefault(); runSmsAction(lookupSmsDomain)">
 <input id="smsDomainLookupInput" class="search" type="search" placeholder="הקלד Domain" aria-label="חיפוש לפי דומיין" required />
 <button class="btn-blue" type="submit">
 <i class="fa-solid fa-magnifying-glass"></i>
 Search
 </button>
-<button class="btn-ghost" type="button" onclick="lookupSmsDomain(true)">הצג את כל הלקוחות</button>
+<button class="btn-ghost" type="button" onclick="runSmsAction(lookupSmsDomain, true)">הצג את כל הלקוחות</button>
 <button class="btn-ghost" id="smsLookupClose" type="button" onclick="closeSmsLookup()" hidden>סגור רשימה</button>
 </form>
 <div id="smsDomainLookupResult" class="lookup-result" aria-live="polite"></div>
@@ -140,7 +145,7 @@ Search
   type="button"
   aria-expanded="false"
   aria-controls="sms-manual-card"
-  onclick="toggleManualCreatePanel()"
+  onclick="runSmsAction(toggleManualCreatePanel)"
 >
   <span class="manual-panel-toggle-copy">
     <span class="manual-panel-toggle-title">Manual SMS Create</span>
@@ -161,7 +166,7 @@ Search
 <h2>יצירה ידנית של שירות SMS</h2>
 <p class="manual-copy">מלאו Domain, DID ו-SMS Text. NumberCGRT נטען אוטומטית מתוך חיפ_סמס עם אותו סימון צבעוני כמו בתהליך הרגיל. אם ה-DID אינו מספר, שלב Inforu Mail ידולג אוטומטית.</p>
 </div>
-<button class="btn-start-create" type="button" onclick="startManualCreateFlow()">
+<button class="btn-start-create" type="button" onclick="runSmsAction(startManualCreateFlow)">
 <span class="dot dot-green"></span>
 Manual START Create
 </button>
@@ -183,7 +188,7 @@ Manual START Create
 <span id="manual-numbercgr-dot" class="dot dot-amber"></span>
 <span id="manual-numbercgr-value">Load NumberCGRT</span>
 </span>
-<button class="btn-ghost manual-refresh-btn" type="button" onclick="loadManualNumberCgr(true)">Refresh NumberCGRT</button>
+<button class="btn-ghost manual-refresh-btn" type="button" onclick="runSmsAction(loadManualNumberCgr, true)">Refresh NumberCGRT</button>
 </div>
 </label>
 <label class="manual-field manual-field-wide">

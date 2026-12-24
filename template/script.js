@@ -22,6 +22,24 @@ const SMS_GUIDE_STEPS = {
 };
 
 /* Helpers */
+function setSmsLoadingLabel(label){
+  document.getElementById("sms-loading-label").textContent = label;
+}
+
+async function runSmsAction(action, ...args){
+  const dialog = document.getElementById("sms-loading");
+  if(dialog.open) return;
+  setSmsLoadingLabel("הפעולה מתבצעת, נא להמתין…");
+  dialog.showModal();
+  try{
+    await action(...args);
+  }catch(error){
+    showAppNotice(formatErrorMessage(error), "error");
+  }finally{
+    dialog.close();
+  }
+}
+
 function showAppNotice(message, type = "info", timeout = 30000){
   const region = document.getElementById("appNoticeRegion");
   if(!region){
@@ -338,7 +356,7 @@ function renderDrafts(drafts){
     const restore = document.createElement("button");
     restore.className = "btn-ghost";
     restore.textContent = "החזרה לממתינים";
-    restore.onclick = () => changeDraft(draft.draft_key, false, restore);
+    restore.onclick = () => runSmsAction(changeDraft, draft.draft_key, false, restore);
     row.append(name, restore);
     panel.append(row);
   }
@@ -431,11 +449,16 @@ async function loadData() {
         continue;
       }
       alert("שגיאה בטעינת נתונים: " + formatErrorMessage(e));
+      return;
     }
   }
 }
 
 /* Render */
+function hasDomain(item){
+  return Boolean(String(item.domain ?? "").trim());
+}
+
 function renderTable(){
   const tbody = document.querySelector("#dataTable tbody");
   tbody.innerHTML = "";
@@ -449,7 +472,8 @@ function renderTable(){
       const did = (item.did || "").toLowerCase();
       return name.includes(searchQuery) || domain.includes(searchQuery) || did.includes(searchQuery)
         || (item.order_number || "").toLowerCase().includes(searchQuery);
-    });
+    })
+    .sort((a, b) => Number(hasDomain(b.item)) - Number(hasDomain(a.item)));
 
   filtered.forEach(({ item, idx }) => {
     const tr = document.createElement("tr");
@@ -470,7 +494,7 @@ function renderTable(){
         <button class="fb-mini ${item.fbLoading ? "disabled" : ""}"
           type="button" ${item.source === "nimbus" ? "hidden" : ""}
           title="משוך Domain/DID מ-Fireberry"
-          onclick="fireberryFill(${idx})"
+          onclick="runSmsAction(fireberryFill, ${idx})"
           ${item.fbLoading ? "disabled" : ""}>
           <img class="fb-mini-img" src="${FIREBERRY_LOGO_URL}" alt="Fireberry" />
           <span>Fireberry</span>
@@ -501,7 +525,7 @@ function renderTable(){
             <span class="dot ${item.cgr_marked ? 'dot-green' : 'dot-amber'}"></span>
             ${escapeHtml(item.numbercgr || "")}
           </span>
-          <button type="button" class="btn-ghost sms-draft" onclick="changeDraft(loadedData[${idx}].draft_key, true, this)">טיוטה</button>
+          <button type="button" class="btn-ghost sms-draft" onclick="runSmsAction(changeDraft, loadedData[${idx}].draft_key, true, this)">טיוטה</button>
         </div>
       </td>
 
@@ -1578,12 +1602,14 @@ async function runSelectedSmsFlow(){
     return;
   }
 
+  setSmsLoadingLabel("שליחת בקשת אימות ל־Inforu…");
   const inforuResult = await runInforuMailStep(selected);
   if(!inforuResult.ok){
     showAppNotice(inforuResult.message, "error");
     return;
   }
 
+  setSmsLoadingLabel(`יצירת שירות SMS… מספר לקוחות שנבחרו: ${selected.length}`);
   const createResult = await runCreateSmsStep(selected);
   const created = selected.filter((item, i) => createResult.results?.[i]?.success);
   const confirmed = createResult.ok ? created : created.filter(item => item.order_id);
@@ -1591,6 +1617,7 @@ async function runSelectedSmsFlow(){
     ? createResult.results.filter(result => result.warning).map(formatSmsResultLine)
     : [createResult.message];
   if(confirmed.length){
+    setSmsLoadingLabel("עדכון סטטוס ההזמנות…");
     const done = await runMarkDoneStepForCustomers(confirmed);
     if(!done.ok) errors.push(done.message);
   }
@@ -1677,7 +1704,8 @@ document.addEventListener("DOMContentLoaded", () => {
     panel.hidden = !panel.hidden;
     event.currentTarget.setAttribute("aria-expanded", String(!panel.hidden));
   };
-  document.getElementById("complete-cgr").onclick = async event => {
+  document.getElementById("sms-loading").addEventListener("cancel", event => event.preventDefault());
+  document.getElementById("complete-cgr").onclick = event => runSmsAction(async () => {
     if(smsCreationRunning || changingDraft) return;
     const button = event.currentTarget;
     button.disabled = true;
@@ -1687,7 +1715,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }finally{
       button.disabled = false;
     }
-  };
-  loadData();
+  });
+  runSmsAction(loadData);
   setManualPanelOpen(false);
 });
