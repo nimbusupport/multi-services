@@ -54,7 +54,21 @@ const CANCEL_HEADERS = [
  * Call this from a time-based trigger.
  */
 
+const F2M_SENDER = "support@nimbusip.com";
+
+function requireF2mSender_() {
+  if (Session.getEffectiveUser().getEmail().toLowerCase() !== F2M_SENDER)
+    throw new Error("יש להתקין את טריגר F2M מחשבון " + F2M_SENDER);
+}
+
+function installF2mTrigger() {
+  requireF2mSender_();
+  if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === "checkAndSendPendingEmails"))
+    ScriptApp.newTrigger("checkAndSendPendingEmails").timeBased().everyMinutes(1).create();
+}
+
 function checkAndSendPendingEmails() {
+  requireF2mSender_();
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName("m2f / f2m");
   if (!sheet) return;
@@ -67,9 +81,24 @@ function checkAndSendPendingEmails() {
     const sentDate = data[i][8];
     const email = data[i][9];
     if (status === "בוצע" && !sentDate && email) {
-      sendFaxInstructionEmailHTML_(email, row);
-      sheet.getRange(row, 9).setValue(Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd/MM/yyyy HH:mm"));
+      sendPendingF2mRow_(sheet, row);
     }
+  }
+}
+
+function sendPendingF2mRow_(sheet, row) {
+  requireF2mSender_();
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    const [status, sent, address] = sheet.getRange(row, 8, 1, 3).getValues()[0];
+    const email = String(address || "").trim();
+    if (status !== "בוצע" || sent || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) return;
+    sendFaxInstructionEmailHTML_(email, row);
+    sheet.getRange(row, 9).setValue(Utilities.formatDate(new Date(), "Asia/Jerusalem", "dd/MM/yyyy HH:mm"));
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
   }
 }
 // זיהוי שדות עיקריים במקורות (best-effort)
@@ -908,25 +937,12 @@ function handleM2FEmailOnEdit_(e) {
     if (row <= 1) return;
 
     const STATUS_COL = 8; // H
-    const DATE_COL = 9;   // I
-    const EMAIL_COL = 10; // J
 
     // רק אם נערכת עמודת הסטטוס
     if (col !== STATUS_COL) return;
 
-    const status = sheet.getRange(row, STATUS_COL).getValue().toString().trim();
-    const email = sheet.getRange(row, EMAIL_COL).getValue().toString().trim();
-
-    // אם הסטטוס הוא "בוצע" ויש אימייל
-    if (status === "בוצע" && email) {
-      // ✉️ שליחת מייל
-      sendFaxInstructionEmailHTML_(email, row);
-
-      // 🗓️ עדכון תאריך ביצוע
-      const now = new Date();
-      const formattedDate = Utilities.formatDate(now, Session.getScriptTimeZone(), "dd/MM/yyyy HH:mm");
-      sheet.getRange(row, DATE_COL).setValue(formattedDate);
-    }
+    if (Session.getEffectiveUser().getEmail().toLowerCase() === F2M_SENDER)
+      sendPendingF2mRow_(sheet, row);
 
   } catch (err) {
     console.error("שגיאה ב-onEdit:", err);
@@ -938,6 +954,7 @@ function handleM2FEmailOnEdit_(e) {
  * שולח את הודעת השירות בפורמט HTML
  */
 function sendFaxInstructionEmailHTML_(recipient, row) {
+  requireF2mSender_();
   const subject = "Nimbus - הצטרפת לשירות מייל 2 פקס";
   const htmlBody = `
   <div dir="rtl" style="font-family:Arial, sans-serif; color:#333; line-height:1.6; font-size:15px;">
@@ -968,12 +985,15 @@ function sendFaxInstructionEmailHTML_(recipient, row) {
     MailApp.sendEmail({
       to: recipient,
       subject: subject,
+      body: "הצטרפת לשירות מייל 2 פקס. יש לשלוח את המסמך אל מספר הפקס ואחריו @fax.tc",
+      replyTo: F2M_SENDER,
       htmlBody: htmlBody,
       name: "Nimbus שירות מייל 2 פקס"
     });
     console.log(`✅ נשלח מייל אל ${recipient} עבור שורה ${row}`);
   } catch (err) {
     console.error(`❌ שגיאה בשליחת מייל אל ${recipient}:`, err);
+    throw err;
   }
 }
 function handleSmsNoTextEmailOnEdit_(e) {

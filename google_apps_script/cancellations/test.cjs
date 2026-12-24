@@ -21,6 +21,25 @@ const ctx = vm.createContext({
   SpreadsheetApp:{flush(){},create:()=>({getSheets:()=>[tab],getId:()=>"test"})}
 });
 vm.runInContext(script,ctx);
+{
+  let sender = "support@nimbusip.com";
+  ctx.Session = {getEffectiveUser: () => ({getEmail: () => sender})};
+  const values = ["בתהליך", "", "fax@example.com"];
+  const sheet = {getRange: () => ({getValues: () => [values], setValue: v => { values[1] = v; }})};
+  ctx.sendPendingF2mRow_(sheet, 2);
+  assert.equal(sent.length, 0);
+  values[0] = "בוצע";
+  sender = "other@example.com";
+  assert.throws(() => ctx.sendPendingF2mRow_(sheet, 2));
+  sender = "support@nimbusip.com";
+  ctx.sendPendingF2mRow_(sheet, 2);
+  ctx.sendPendingF2mRow_(sheet, 2);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, values[2]);
+  assert.match(sent[0].htmlBody, /031234567@fax.tc/);
+  assert.ok(values[1]);
+  sent.length = 0;
+}
 ctx.SpreadsheetApp.getActiveSpreadsheet=()=>({getSheetByName:name=>{
   assert.equal(name,"Nimbus_SalesAgents");
   return {getDataRange:()=>({getDisplayValues:()=>[

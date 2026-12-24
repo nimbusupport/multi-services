@@ -298,6 +298,12 @@ def customer_card_from_record(record, card=None):
         "project_number": order.get("project_number"),
         "site_number": order.get("site_number"),
         "business_email": customer.get("business_email"),
+        "mail_to_fax_emails": list(dict.fromkeys(
+            unit["mail_to_fax_email"].strip()
+            for unit in (payload.get("service_requirements") or {}).get("configured_units") or []
+            if isinstance(unit, dict) and isinstance(unit.get("mail_to_fax_email"), str)
+            and unit["mail_to_fax_email"].strip()
+        )),
         "sales_agent": staff_contact(payload.get("sales_agent")),
         "project_manager": staff_contact(payload.get("project_manager")),
         "branch_name": branch.get("branch_name"),

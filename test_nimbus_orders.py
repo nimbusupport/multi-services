@@ -114,7 +114,7 @@ class NimbusOrderTests(unittest.TestCase):
                     features=[{"sku": "HOT-000568"}], items=[{"sku": "HOT-000515"}, {"sku": "HOT-000054"}])
         snapshot = {"card": card, "order_id": "1"}
         preview = [{"order_id": "1", "card": dict(card, project_number="123")}]
-        expected = dict(studio=1, bot=1, human=1, sms={"orders": 0, "updated_cells": 0})
+        expected = dict(studio=1, bot=1, human=1, f2m=0, sms={"orders": 0, "updated_cells": 0})
         sms = patch("services.nimbus_sms_sheet.sync", return_value=expected["sms"])
         sms.start()
         self.addCleanup(sms.stop)

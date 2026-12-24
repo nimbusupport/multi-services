@@ -1,4 +1,38 @@
 let pendingF2mDone = null;
+let savingF2m = false;
+const domainRequests = new Map();
+
+function f2mDomain(value) {
+  const text = String(value || "").trim();
+  return /^(accepted|missing|#N\/A|#REF!|-)$/i.test(text) ? "" : text;
+}
+
+function sortF2mRows(tbody) {
+  const rows = Array.from(tbody.rows);
+  rows.sort((a, b) => Number(b.hasDomain) - Number(a.hasDomain) || a.sheetRow - b.sheetRow);
+  rows.forEach((row, index) => {
+    if (tbody.rows[index] !== row) tbody.insertBefore(row, tbody.rows[index]);
+  });
+}
+
+async function loadFallbackDomain(number, cell) {
+  if (!domainRequests.has(number)) {
+    domainRequests.set(number, fetch("/domain-by-order", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ order_id: number }),
+    }).then(res => res.json()).catch(() => null));
+    setTimeout(() => domainRequests.delete(number), 60000);
+  }
+  const result = await domainRequests.get(number);
+  const value = result?.ok && f2mDomain(result.domain);
+  if (value && cell.isConnected) {
+    cell.textContent = value;
+    cell.classList.remove("missing");
+    cell.parentElement.hasDomain = true;
+    sortF2mRows(cell.closest("tbody"));
+  }
+}
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -10,8 +44,10 @@ function escapeHtml(value) {
 }
 
 async function loadF2mCustomers() {
+  if (pendingF2mDone || savingF2m) return;
   const res = await fetch("/f2m-data");
   const data = await res.json();
+  if (pendingF2mDone || savingF2m) return;
 
   const tbody = document.getElementById("customers-body");
   const count = document.getElementById("waiting-count");
@@ -28,37 +64,39 @@ async function loadF2mCustomers() {
   empty.style.display = "none";
 
   data.customers.forEach((c) => {
-    const hasDomain = Boolean(c.domain);
+    const domain = f2mDomain(c.domain);
     const tr = document.createElement("tr");
+    tr.sheetRow = Number(c.row);
+    tr.hasDomain = Boolean(domain);
     tr.innerHTML = `
-      <td class="name-cell">${escapeHtml(c.name)}</td>
-      <td class="domain-cell ${hasDomain ? "" : "missing"}">${escapeHtml(c.domain || "MISSING")}</td>
+      <td class="name-cell">${escapeHtml(c.name)}<br><small>${escapeHtml(c.order_id)}</small></td>
+      <td class="domain-cell ${domain ? "" : "missing"}">${escapeHtml(domain || "MISSING")}</td>
       <td class="email-cell">
         <span class="email-wrap">
-          <span class="email-text">${escapeHtml(c.email)}</span>
+          <span class="email-text">${escapeHtml(c.email || "נדרשת כתובת מייל לשירות")}</span>
           <button class="copy-email-btn" type="button" data-email="${escapeHtml(c.email)}" title="העתקת מייל">
             <i class="fa-regular fa-copy"></i>
           </button>
         </span>
       </td>
       <td>
-        <button class="status-btn waiting" data-row="${Number(c.row)}">
-          ${escapeHtml(c.status || "ממתין")}
+        <button class="status-btn waiting" data-row="${Number(c.row)}" ${c.can_complete === false ? "disabled" : ""}>
+          בוצע
         </button>
       </td>
     `;
 
     tbody.appendChild(tr);
-  });
-
-  document.querySelectorAll(".status-btn").forEach((btn) => {
-    btn.addEventListener("click", function () {
-      const row = parseInt(this.dataset.row, 10);
-      pendingF2mDone = { row, buttonEl: this };
+    if (!domain && c.lookup_domain) loadFallbackDomain(c.order_id, tr.querySelector(".domain-cell"));
+    tr.querySelector(".status-btn").addEventListener("click", function () {
+      pendingF2mDone = { row: c.row, order_id: c.order_id, email: c.email, buttonEl: this };
+      document.querySelector("#f2m-confirm-modal p").textContent =
+        `האם לסמן את השירות עבור ${c.name} כבוצע? כתובת המייל לקבלת ההוראות היא ${c.email}`;
       document.getElementById("f2m-confirm-modal").style.display = "flex";
     });
   });
 
+  sortF2mRows(tbody);
   document.querySelectorAll(".copy-email-btn").forEach((btn) => {
     btn.addEventListener("click", async function () {
       await copyEmail(this.dataset.email || "", this);
@@ -99,13 +137,14 @@ async function confirmF2mDone() {
   if (!task) return;
 
   const btn = task.buttonEl;
+  savingF2m = true;
   btn.disabled = true;
 
   try {
     const res = await fetch("/f2m-done", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ row: task.row }),
+      body: JSON.stringify({ row: task.row, order_id: task.order_id, email: task.email }),
     });
 
     const data = await res.json().catch(() => ({}));
@@ -124,6 +163,8 @@ async function confirmF2mDone() {
   } catch (err) {
     btn.disabled = false;
     alert("שגיאה בעדכון סטטוס: " + err.message);
+  } finally {
+    savingF2m = false;
   }
 }
 

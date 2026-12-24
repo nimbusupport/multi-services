@@ -2,6 +2,14 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "crons": [
     {
+      "path": "/api/cron/nimbus-f2m-sync",
+      "schedule": "40 19 * * *"
+    },
+    {
+      "path": "/api/cron/nimbus-f2m-sync",
+      "schedule": "40 20 * * *"
+    },
+    {
       "path": "/api/cron/nimbus-sms-sync",
       "schedule": "30 19 * * *"
     },

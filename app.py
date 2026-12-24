@@ -41,7 +41,7 @@ from googleapiclient.http import MediaIoBaseDownload
 from dotenv import load_dotenv
 from flask import session, redirect, url_for
 from services import nimbus_bot_sync, nimbus_features, nimbus_forms, nimbus_order_inbox, nimbus_recording_sync
-from services import nimbus_recordings, nimbus_reports, nimbus_sms_sheet, sms_lookup
+from services import nimbus_recordings, nimbus_reports, nimbus_sms_sheet, nimbus_f2m, sms_lookup
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -108,7 +108,7 @@ SPREADSHEET_ID = "1uwtREvtWENPabibI5FSlhdYokIbBs_kuZmYVeL-BgCQ"
 SHEET_NAME = "SMS"
 # Bot sheet
 BOT_SHEET_NAME = "\u05e9\u05d9\u05e8\u05d5\u05ea \u05de\u05e2\u05e0\u05d4 - \u05d1\u05d5\u05d8"
-F2M_SHEET_NAME = "m2f / f2m"
+F2M_SHEET_NAME = nimbus_f2m.SHEET
 RECORDING_STORAGE_SHEET_NAME = "\u05d0\u05d9\u05d7\u05e1\u05d5\u05df \u05d4\u05e7\u05dc\u05d8\u05d5\u05ea"
 HUMAN_SERVICE_SHEET_NAME = "\u05e9\u05d9\u05e8\u05d5\u05ea \u05de\u05e2\u05e0\u05d4 - \u05d0\u05e0\u05d5\u05e9\u05d9"
 HUMAN_SERVICE_DONE_COL = 14  # N checkbox
@@ -125,6 +125,14 @@ CGR_COL_DATE = 4    # D
 CGR_COL_USED = 5    # E (checkbox)
 
 FEATURE_REPORT_SERVICES = {
+    "f2m": {
+        "label": "שליחת פקס למייל F2M",
+        "sheet": F2M_SHEET_NAME,
+        "status_col": 8,
+        "date_col": 9,
+        "date_order": "dmy",
+        "status_value": nimbus_f2m.DONE,
+    },
     "recordings": {
         "label": "\u05d4\u05e7\u05dc\u05d8\u05d5\u05ea",
         "source": "drive_done",
@@ -7154,6 +7162,9 @@ def count_sheet_feature_by_month(config, start_month, end_month, spreadsheet, sm
             continue
 
         done_date = parse_report_date(date_value, config.get("date_order", "mdy"))
+        # F2M column I is filled only after Apps Script sends the instructions.
+        if config["sheet"] == F2M_SHEET_NAME and not done_date and len(row) > 16:
+            done_date = parse_report_date(row[16], "mdy")
         if not done_date:
             continue
 
@@ -7161,7 +7172,7 @@ def count_sheet_feature_by_month(config, start_month, end_month, spreadsheet, sm
         if month_value in totals:
             totals[month_value] += 1
             if details is not None:
-                agent, domain = (12, 18) if config["sheet"] == BOT_SHEET_NAME else (11, 16)
+                agent, domain = (12, 18) if config["sheet"] in (BOT_SHEET_NAME, F2M_SHEET_NAME) else (11, 16)
                 details.append(completed_row(done_date, config["label"], row,
                                              agent=row[agent] if len(row) > agent else "",
                                              domain=row[domain] if len(row) > domain else ""))
@@ -8370,6 +8381,18 @@ def nimbus_answering_sync_cron(human):
         app.logger.warning("Nightly Nimbus sync failed for %s: %s", sheet_name, type(exc).__name__)
         return jsonify({"ok": False, "message": "Answering service sync failed"}), 502
     return jsonify({"ok": True, **result})
+
+
+@app.get("/api/cron/nimbus-f2m-sync")
+def nimbus_f2m_sync_cron():
+    response = nimbus_nightly_sync_guard()
+    if response is not None:
+        return response
+    book = get_gspread_client().open_by_key(SPREADSHEET_ID)
+    added = nimbus_f2m.sync(book, nimbus_f2m.snapshots(_supabase_request), request=_supabase_request)
+    invalidate_feature_report_cache()
+    invalidate_dashboard_waiting_total_cache()
+    return jsonify({"ok": True, "added": added})
 
 
 @app.get("/api/cron/nimbus-sms-sync")
@@ -11645,8 +11668,6 @@ def get_f2m_customers(include_domains=False):
 
     rows = data[1:]
 
-    domain_by_order_id = {}
-
     for i, row in enumerate(rows, start=2):
 
         name = row[0].strip() if len(row) >= 1 else ""
@@ -11654,24 +11675,32 @@ def get_f2m_customers(include_domains=False):
         status = row[7].strip() if len(row) >= 8 else ""
         email = row[9].strip() if len(row) >= 10 else ""
 
-        if not email or status == STATUS_DONE:
+        if status == STATUS_DONE or (not email and status != nimbus_f2m.PENDING):
             continue
-
-        domain = ""
-        if include_domains and order_id:
-            if order_id not in domain_by_order_id:
-                domain_by_order_id[order_id] = get_domain_from_crm(order_id)
-            domain = domain_by_order_id[order_id]
 
         customers.append({
             "row": i,
             "name": name,
             "order_id": order_id,
-            "domain": domain,
+            "domain": nimbus_f2m.domain_value(row[18]) if len(row) > 18 else "",
             "email": email,
+            "can_complete": nimbus_f2m.valid_email(email),
             "status": status or STATUS_PENDING
         })
 
+    if include_domains:
+        numbers = {c["order_id"] for c in customers if c["order_id"]}
+        domains = {}
+        if supabase_ticketing_enabled():
+            try:
+                domains = nimbus_bot_sync.pending_domains(_supabase_request, numbers)
+            except (requests.RequestException, RuntimeError, ValueError) as exc:
+                app.logger.warning("F2M domain lookup failed (%s)", type(exc).__name__)
+        for customer in customers:
+            number = customer["order_id"]
+            customer["domain"] = nimbus_f2m.domain_value(domains.get(number)) or customer["domain"]
+            if not customer["domain"] and nimbus_forms.ORDER_SUFFIX.fullmatch(number):
+                customer["lookup_domain"] = True
     return customers
 
 
@@ -11768,6 +11797,8 @@ def bot_data():
 
 @app.route("/f2m-data")
 def f2m_data():
+    if not session.get("logged_in"):
+        return api_error("Login required", 401, "login_required")
     register_service_activity("f2m")
 
     customers = get_f2m_customers(include_domains=True)
@@ -11848,7 +11879,27 @@ def f2m_done():
     client = get_gspread_client()
     ws = client.open_by_key(SPREADSHEET_ID).worksheet(F2M_SHEET_NAME)
 
-    complete_sheet_feature(ws, row, COL_STATUS, STATUS_DONE, "f2m")
+    # Never confirm a different recipient if rows moved since the queue loaded.
+    rows = ws.get("A:S")
+    current = rows[row - 1] if row <= len(rows) else []
+    if (len(current) < 10 or current[4].strip() != payload.get("order_id")
+            or current[9].strip() != payload.get("email") or not nimbus_f2m.valid_email(current[9].strip())):
+        return api_error("פרטי ההזמנה השתנו או שכתובת המייל אינה תקינה. יש לרענן את הרשימה.", 409, "f2m_changed")
+    number = current[4].strip()
+    key = nimbus_recording_sync.order_key(number)
+    other_pending = key and any(
+        i != row and len(r) > 7 and nimbus_recording_sync.order_key(r[4]) == key
+        and r[7].strip() != STATUS_DONE for i, r in enumerate(rows, 1)
+    )
+    items = (nimbus_features.service_items(_supabase_request, number, "f2m")
+             if key and not other_pending and supabase_ticketing_enabled() else [])
+    if current[7].strip() != STATUS_DONE:
+        timestamp = datetime.now(nimbus_recording_sync.ISRAEL).strftime("%m/%d/%Y %H:%M")
+        ws.batch_update([{"range": f"H{row}", "values": [[STATUS_DONE]]},
+                         {"range": f"Q{row}", "values": [[timestamp]]}], raw=True)
+    invalidate_feature_report_cache()
+    invalidate_dashboard_waiting_total_cache()
+    nimbus_features.mark_service(_supabase_request, items)
 
     return jsonify({"ok": True})
 
