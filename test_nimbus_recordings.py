@@ -9,6 +9,17 @@ from services import nimbus_features, nimbus_forms, nimbus_recording_sync as stu
 
 
 class StudioExportTests(unittest.TestCase):
+    def test_studio_row_includes_business_id_and_project_manager(self):
+        card = {"order_number": "ORD-2026-13604", "branch_name": "Branch",
+                "project_number": "123", "business_id": " 001234567 ",
+                "project_manager": {"name": " שם בדיקה "},
+                "features": [nimbus_forms.normalize_card_item({"sku": "HOT-000484"})]}
+        row = studio.build_row(card, "HOT-000484")
+        self.assertEqual((row[1], row[5]), ("001234567", "שם בדיקה"))
+        self.assertEqual(studio.recording_candidates([card])[0][1], row)
+        empty = studio.build_row({**card, "project_manager": None, "business_id": None}, "HOT-000484")
+        self.assertEqual((empty[1], empty[5]), ("", ""))
+
     @patch("app.supabase_ticketing_enabled", return_value=True)
     @patch("app.nimbus_order_inbox.enabled", return_value=True)
     @patch("app._supabase_request")

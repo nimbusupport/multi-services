@@ -36,11 +36,11 @@ def export_order_date(card):
 def build_row(card, sku):
     return [
         str(card.get("business_name") or ""),
-        "",
+        str(card.get("business_id") or "").strip(),
         str(card.get("branch_phone") or ""),
         export_project_number(card),
         card["order_number"].rsplit("-", 1)[1],
-        "",
+        str((card.get("project_manager") or {}).get("name") or "").strip(),
         export_order_date(card),
         nimbus_forms.SKU_FEATURES[sku].removeprefix("הקלטת פתיח "),
         "",
