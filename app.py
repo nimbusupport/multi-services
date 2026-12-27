@@ -8208,16 +8208,11 @@ def shared_pbx_enabled():
 
 
 def pbx_request(method, path, **kwargs):
-    key = os.environ["SUPABASE_SERVICE_ROLE_KEY"].strip()
-    headers = {"apikey": key}
-    if not key.startswith("sb_secret_"):
-        headers["Authorization"] = "Bearer " + key
-    response = requests.request(method, f"{SUPABASE_URL}/rest/v1/{path}", headers=headers,
-                                params=kwargs.get("params"), json=kwargs.get("json_body"),
-                                timeout=8, allow_redirects=False)
-    if response.status_code != 200:
-        raise RuntimeError("PBX storage unavailable")
-    return response
+    try:
+        return _supabase_request(method, path, **kwargs)
+    except (requests.RequestException, RuntimeError) as exc:
+        app.logger.warning("PBX storage failed for %s (%s)", path, type(exc).__name__)
+        raise RuntimeError("PBX storage unavailable") from None
 
 
 def load_pbx(order_number):
