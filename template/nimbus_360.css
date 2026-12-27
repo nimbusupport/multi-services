@@ -262,6 +262,24 @@ tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
 .card-order-toggle:hover { color: var(--accent); }
 .cart-icon { display: grid; place-items: center; flex: 0 0 auto; border-radius: 12px; width: 42px; height: 42px; background: #b63779; color: #fff; }
 .features-icon { background: #176657; }
+.pbx-icon { background: #3657a5; }
+.pbx-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; }
+.pbx-layout h2 { margin: 0 0 .8rem; font-size: 1.08rem; }
+.pbx-layout dl { margin: 0 0 1rem; }
+.pbx-layout dl:last-child { margin-bottom: 0; }
+.pbx-lines { max-height: 22rem; overflow: auto; }
+.pbx-heading { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; margin-bottom: .8rem; }
+.pbx-heading h2 { margin: 0; }
+.pbx-heading button { display: inline-flex; align-items: center; gap: .4rem; padding: .5rem .8rem; background: var(--layer); color: var(--accent); font-weight: 600; }
+.pbx-heading button:hover { background: var(--hover); }
+.pbx-line, .pbx-secret { display: flex; align-items: center; justify-content: space-between; gap: .65rem; flex-wrap: wrap; }
+.pbx-line { padding: .55rem .25rem; border-block-start: 1px solid var(--line); min-height: 3rem; }
+.pbx-secret { flex: 1; justify-content: flex-end; }
+.pbx-secret code { unicode-bidi: isolate; overflow-wrap: anywhere; font-size: .97rem; }
+.pbx-secret button { color: var(--accent); font-weight: 600; background: var(--layer); padding: .35rem .75rem; }
+.pbx-secret button:hover { background: var(--hover); }
+.pbx-layout [data-pbx-notice]:empty { display: none; }
+@media (max-width: 850px) { .pbx-layout { grid-template-columns: minmax(0,1fr); gap: 1rem; } }
 .cart-icon svg { width: 23px; height: 23px; }
 .card-order-count { color: var(--muted); font-size: 0.84rem; font-weight: 400; }
 .card-order-chevron { margin-inline-start: auto; color: var(--muted); }

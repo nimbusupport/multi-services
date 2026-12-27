@@ -42,6 +42,7 @@ from dotenv import load_dotenv
 from flask import session, redirect, url_for
 from services import nimbus_bot_sync, nimbus_features, nimbus_forms, nimbus_order_inbox, nimbus_recording_sync
 from services import nimbus_recordings, nimbus_reports, nimbus_sms_sheet, nimbus_f2m, sms_lookup
+from services import nimbus_pbx
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -8196,6 +8197,44 @@ def customer_studio_status(card):
         return "סטטוס אולפן לא זמין"
 
 
+def local_pbx_enabled():
+    return (os.name == "nt" and not os.getenv("VERCEL")
+            and request.remote_addr in {"127.0.0.1", "::1"}
+            and request.host.partition(":")[0] in {"localhost", "127.0.0.1"})
+
+
+def may_view_pbx_passwords():
+    return session.get("logged_in") and current_user_can_write() and user_can_access_page("home")
+
+
+@app.post("/nimbus-360-central/customer/<order_number>/pbx/password")
+def nimbus_pbx_password(order_number):
+    if not local_pbx_enabled() or not nimbus_forms.ORDER_NUMBER.fullmatch(order_number):
+        return jsonify(ok=False), 404
+    if (not may_view_pbx_passwords()
+            or request.headers.get("Origin") != request.host_url.rstrip("/") or not request.is_json):
+        return jsonify(ok=False), 403
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("target"), str):
+        return jsonify(ok=False), 400
+    try:
+        record = nimbus_pbx.load(order_number)
+        if not record or record["run_id"] != payload.get("run_id"):
+            return jsonify(ok=False), 409
+        target = payload["target"]
+        if target == "installer":
+            lines = record["extensions"]
+            if not lines or not all(lines.values()):
+                return jsonify(ok=False, error="missing_password"), 422
+            return jsonify(ok=True, extensions=lines), 200, {"Cache-Control": "private, no-store"}
+        password = record["password"] if target == "cdruser" else record["extensions"].get(target)
+    except (OSError, ValueError, KeyError, TypeError):
+        return jsonify(ok=False), 503
+    if not password:
+        return jsonify(ok=False), 404
+    return jsonify(ok=True, password=password), 200, {"Cache-Control": "private, no-store"}
+
+
 @app.get("/nimbus-360-central/customer/<order_number>")
 def nimbus_360_customer(order_number):
     if not session.get("logged_in"):
@@ -8223,10 +8262,19 @@ def nimbus_360_customer(order_number):
     if retry_after:
         headers["Retry-After"] = retry_after
     domain_edit_url = ""
+    pbx = None
+    pbx_local = bool(card and local_pbx_enabled())
+    pbx_error = False
+    if pbx_local:
+        try:
+            pbx = nimbus_pbx.overview(nimbus_pbx.load(order_number))
+        except (OSError, ValueError, KeyError, TypeError):
+            pbx_error = True
     if card is not None and nimbus_order_inbox.enabled() and current_user_can_write():
         domain_edit_url = url_for("nimbus_360_customer_domain", order_number=order_number)
     return render_template(
         "nimbus_360_customer.html", card=card, error=error, domain_edit_url=domain_edit_url,
+        pbx=pbx, pbx_local=pbx_local, pbx_error=pbx_error, pbx_can_reveal=may_view_pbx_passwords(),
         studio_status=customer_studio_status(card),
         missing_project=bool(card and not nimbus_recording_sync.export_project_number(card)),
         whatsapp_number=nimbus_forms.whatsapp_number, recording_skus=nimbus_features.SERVICES["recording"],

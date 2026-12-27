@@ -369,6 +369,83 @@
     }
   }
 
+  function setupPbx(panel) {
+    let active, timer, pending;
+    const copy = panel.querySelector("[data-pbx-copy]");
+    function hide() {
+      clearTimeout(timer);
+      pending?.abort();
+      pending = null;
+      if (copy) copy.disabled = false;
+      if (!active) return;
+      active.parentElement.querySelector("code").textContent = "••••••••";
+      active.textContent = "הצגה";
+      active.setAttribute("aria-pressed", "false");
+      active.disabled = false;
+      active = null;
+    }
+    const notice = panel.querySelector("[data-pbx-notice]");
+    panel.addEventListener("click", async event => {
+      const button = event.target.closest("[data-pbx-target], [data-pbx-copy]");
+      if (!button || !panel.dataset.url) return;
+      const close = active === button;
+      hide();
+      if (close) return;
+      if (button !== copy) active = button;
+      notice.textContent = "";
+      button.disabled = true;
+      const controller = pending = new AbortController();
+      try {
+        const response = await fetch(panel.dataset.url, {
+          method: "POST", cache: "no-store", signal: controller.signal,
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({target: button === copy ? "installer" : button.dataset.pbxTarget, run_id: panel.dataset.runId}),
+        });
+        const data = await response.json();
+        if (controller.signal.aborted || panel.hidden || document.hidden) return;
+        if (button === copy && data.error === "missing_password") {
+          hide();
+          notice.textContent = "לא בוצעה העתקה. חסרה סיסמה לאחת השלוחות.";
+          return;
+        }
+        if (!response.ok || !data.ok) throw new Error();
+        if (button === copy) {
+          const {order, customer, domain, address} = copy.dataset;
+          const lines = Object.entries(data.extensions).map(([number, password]) =>
+            "שלוחה: " + number + "\nסיסמה: " + password);
+          const message = [
+            "🔧 *פרטי התקנת מרכזייה*", "",
+            "📦 הזמנה: " + order.replace(/^ORD-\d{4}-/, ""),
+            "🏢 לקוח: " + (customer || "—"),
+            "🌐 דומיין: " + domain,
+            "📍 כתובת: " + (address || "—"), "",
+            "📞 *פרטי התחברות*", lines.join("\n\n"), "",
+            "בהצלחה בהתקנה 🙏"
+          ].join("\n");
+          await navigator.clipboard.writeText(message);
+          if (controller.signal.aborted) return;
+          hide();
+          notice.textContent = "פרטי ההתקנה וסיסמאות השלוחות הועתקו. יש לוודא את הנמען לפני ההדבקה.";
+          return;
+        }
+        button.parentElement.querySelector("code").textContent = data.password;
+        button.setAttribute("aria-pressed", "true");
+        button.textContent = "הסתרה";
+        button.disabled = false;
+        timer = setTimeout(hide, 20000);
+      } catch {
+        if (controller.signal.aborted) return;
+        hide();
+        notice.textContent = button === copy
+          ? "ההעתקה נכשלה. יש לרענן את הכרטיס ולבדוק הרשאות העתקה בדפדפן."
+          : "לא ניתן להציג את הסיסמה. יש לרענן את הכרטיס ולבדוק הרשאות.";
+      }
+    });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) hide(); });
+    window.addEventListener("pagehide", hide);
+    return hide;
+  }
+
   function setupCustomerCard() {
     const player = byId("recording-player");
     if (player) setupRecordingPlayer(player);
@@ -386,9 +463,12 @@
 
     if (!byId("copy-feedback")) return;
 
+    const pbx = byId("card-pbx-body");
+    const hidePbx = pbx && setupPbx(pbx);
     const panelButtons = main.querySelectorAll(".card-actions [aria-controls]");
     for (const button of panelButtons) {
       button.addEventListener("click", () => {
+        hidePbx?.();
         const wasOpen = button.getAttribute("aria-expanded") === "true";
         for (const panelButton of panelButtons) {
           const open = panelButton === button && !wasOpen;

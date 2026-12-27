@@ -52,6 +52,19 @@
     </div>
   {%- endmacro %}
 
+  {% macro pbx_secret(target, label, available=true) -%}
+    <div class="pbx-secret">
+      {% if available %}
+        <code dir="ltr">••••••••</code>
+        {% if pbx_can_reveal %}
+          <button type="button" data-pbx-target="{{ target }}" aria-label="הצגת סיסמה עבור {{ label }}" aria-pressed="false">הצגה</button>
+        {% endif %}
+      {% else %}
+        <span class="card-empty">סיסמה חסרה</span>
+      {% endif %}
+    </div>
+  {%- endmacro %}
+
   {% macro domain_field(value, edit_url) -%}
     {% if not edit_url %}
       {{ field('דומיין', value, direction='ltr') }}
@@ -220,6 +233,19 @@
           <span class="card-order-count">{{ card.features|length }}</span>
           <span class="card-order-chevron" aria-hidden="true">⌄</span>
         </button>
+        {% if pbx_local %}
+        <button type="button" id="card-pbx-toggle" class="card-order-toggle" aria-expanded="false" aria-controls="card-pbx-body">
+          <span class="cart-icon pbx-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="8" y="2" width="8" height="6" rx="1.5"/><path d="M12 8v5M5 16v-3h14v3M12 13v3"/>
+              <rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/>
+            </svg>
+          </span>
+          <span>פרטי מרכזייה</span>
+          {% if pbx %}<bdi dir="ltr" class="card-order-count">{{ pbx.domain }}</bdi>{% endif %}
+          <span class="card-order-chevron" aria-hidden="true">⌄</span>
+        </button>
+        {% endif %}
       </div>
       <section id="card-order-body" class="card-order-body" aria-labelledby="card-order-toggle" hidden>
         {{ items_table(card["items"], 'אין פריטים בהזמנה זו') }}
@@ -227,6 +253,56 @@
       <section id="card-features-body" class="card-order-body" aria-labelledby="card-features-toggle" hidden>
         {{ items_table(card.features, 'אין פיצ׳רים בהזמנה זו', card.order_number) }}
       </section>
+      {% if pbx_local %}
+      <section id="card-pbx-body" class="card-order-body" aria-labelledby="card-pbx-toggle" hidden
+               {% if pbx and pbx_can_reveal %}data-url="{{ url_for('nimbus_pbx_password', order_number=card.order_number) }}" data-run-id="{{ pbx.run_id }}"{% endif %}>
+        {% if pbx_error %}
+          <p role="alert">לא ניתן לקרוא את פרטי המרכזייה בחשבון Windows הנוכחי.</p>
+        {% elif not pbx %}
+          <p class="card-empty">עדיין לא התקבלו פרטי מרכזייה להזמנה זו מ־Domain v3.0.</p>
+        {% else %}
+          <div class="pbx-layout">
+            <div>
+              <h2>פרטי הקמה</h2>
+              <dl>
+                {{ field('דומיין', pbx.domain, direction='ltr') }}
+                {{ field('תאריך הקמה', pbx.created, direction='ltr') }}
+                {{ field('הוקם על ידי', pbx.created_by) }}
+              </dl>
+              <h2>כניסת CDR</h2>
+              <dl>
+                {{ field('שם משתמש', pbx.username, direction='ltr') }}
+                <div class="card-field"><dt>סיסמה</dt><dd>{{ pbx_secret('cdruser', 'CDR') }}</dd></div>
+              </dl>
+            </div>
+            <div>
+              <div class="pbx-heading">
+                <h2>פרטי שלוחות <span class="card-order-count">({{ pbx.extensions|length }})</span></h2>
+                {% if pbx_can_reveal and pbx.extensions %}
+                  <button type="button" data-pbx-copy data-order="{{ card.order_number }}" data-domain="{{ pbx.domain }}"
+                          data-customer="{{ card.business_name or '' }}" data-address="{{ card.address or '' }}"
+                          title="העתקת פרטי ההתקנה כולל סיסמאות כל השלוחות">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1"/>
+                    </svg>
+                    העתק למתקין
+                  </button>
+                {% endif %}
+              </div>
+              <div class="pbx-lines">
+                {% for number, available in pbx.extensions %}
+                  <div class="pbx-line">
+                    <strong>שלוחה <bdi>{{ number }}</bdi></strong>
+                    {{ pbx_secret(number, 'שלוחה ' ~ number, available) }}
+                  </div>
+                {% endfor %}
+              </div>
+              <p class="card-empty" role="status" data-pbx-notice>{% if not pbx_can_reveal %}צפייה בסיסמאות דורשת הרשאת כתיבה בכרטיס הלקוח.{% endif %}</p>
+            </div>
+          </div>
+        {% endif %}
+      </section>
+      {% endif %}
       <dialog id="recording-player" class="sms-text-dialog recording-player" aria-labelledby="recordings-title"
               data-url="{{ url_for('nimbus_customer_recordings', order_number=card.order_number) }}">
         <div class="sms-text-heading">
@@ -261,7 +337,11 @@
           <h2 id="business-title">פרטי העסק</h2>
           <dl>
             {{ field('שם העסק', card.business_name) }}
-            {{ domain_field(card.domain_number, domain_edit_url) }}
+            {% if pbx and (not card.domain_number or card.domain_number|string|lower in ('missing', 'accepted')) %}
+              {{ field('דומיין', pbx.domain, direction='ltr') }}
+            {% else %}
+              {{ domain_field(card.domain_number, domain_edit_url) }}
+            {% endif %}
             {{ field('מס׳ מוביל', card.phone_range, direction='ltr') }}
             {{ field('בדיד', card.discrete_phone_numbers|join(', '), direction='ltr') }}
             {{ field('ח.פ', card.get('business_id'), direction='ltr') }}
