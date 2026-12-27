@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 
 from services import nimbus_features, nimbus_forms, nimbus_order_inbox
+from services.nimbus_export_details import ProjectIndex
 from services.nimbus_recording_sync import (
     ISRAEL, export_order_date, export_project_number, inbox_cards, order_key,
 )
@@ -24,9 +25,12 @@ def mobile_number(value):
 
 def service_orders(cards, skus):
     orders = {}
-    for card in sorted(cards, key=lambda c: nimbus_forms.date_sort_key(c.get("created_at"))):
+    cards = sorted(cards, key=lambda c: nimbus_forms.date_sort_key(c.get("created_at")))
+    index = ProjectIndex(cards)
+    for card in cards:
         if not any(nimbus_forms.sku_key(item) in skus for item in card.get("items") or []):
             continue
+        card = index.for_export(card)
         project = export_project_number(card)
         mobile = mobile_number(card.get("phone")) or mobile_number(card.get("branch_phone"))
         if not mobile or not project:
@@ -44,7 +48,7 @@ def service_orders(cards, skus):
             (card.get("project_manager") or {}).get("name"),
             export_order_date(card),
             (card.get("sales_agent") or {}).get("email"),
-            *([str(card["site_number"]).strip()] if card.get("site_number") and skus == BOT_SKUS else []),
+            *([str(card["site_number"]).strip()] if card.get("site_number") else []),
         ]
     return orders
 
@@ -185,10 +189,11 @@ def append_missing(spreadsheet, worksheet, orders, *, human=False, dry_run=False
         update_cells(worksheet.id, start, 0, [row[:7] for row in pending]),
         update_cells(worksheet.id, start, email_column, [row[7:8] for row in pending]),
     ])
-    if not human and any(len(row) > 8 for row in pending):
-        if len(rows[0]) < 18 or rows[0][17].strip() != "מספר אתר":
-            raise RuntimeError("Unexpected bot site column")
-        requests.append(update_cells(worksheet.id, start, 17, [row[8:9] for row in pending]))
+    if any(len(row) > 8 for row in pending):
+        site_column = 15 if human else 17
+        if len(rows[0]) <= site_column or rows[0][site_column].strip() != "מספר אתר":
+            raise RuntimeError("Unexpected service site column")
+        requests.append(update_cells(worksheet.id, start, site_column, [row[8:9] for row in pending]))
     spreadsheet.batch_update({"requests": requests})
     return len(pending)
 

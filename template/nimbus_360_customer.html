@@ -145,7 +145,7 @@
               </td>
               {% if show_features %}
               <td data-label="סטטוס">
-                <span data-feature-status class="status{% if item.completed %} is-active{% endif %}">{{ 'בוצע' if item.completed else 'ממתין' }}</span>
+                <span data-feature-status class="status{% if item.completed %} is-active{% endif %}">{{ 'בוצע' if item.completed else (studio_status or 'ממתין') if item.sku|upper in recording_skus else 'ממתין' }}</span>
               </td>
               <td class="card-item-action-cell">
                 <div class="card-item-actions">

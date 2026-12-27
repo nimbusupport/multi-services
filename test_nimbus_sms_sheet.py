@@ -76,6 +76,20 @@ class SmsMirrorTests(unittest.TestCase):
         self.assertEqual(self.sync()["waiting_for_installNimbusAutomation"], 1)
         self.book.batch_update.assert_not_called()
 
+    def test_inherit_project_and_site_only_for_new_rows(self):
+        self.row["card"].update(business_id="012345678", project_number=None, site_number=None)
+        source = {"card": dict(business_id="012345678", project_number="1234", site_number="00112",
+                               order_number="ORD-2026-00999", project_manager={"name": "מנהל בדיקה"})}
+        snapshots = [source, self.row]
+        self.assertEqual(sms.sync(self.book, snapshots, now=self.now)["orders"], 1)
+        cells = self.book.batch_update.call_args.args[0]["requests"][0]["appendCells"]["rows"][0]["values"]
+        values = [c["userEnteredValue"].get("stringValue", "") for c in cells]
+        self.assertEqual([values[i] for i in (3, 4, 5, 14)], ["1234", "00123", "מנהל בדיקה", "00112"])
+        values[3] = values[5] = values[14] = ""
+        self.sheet.get.return_value = [self.headers, values]
+        self.assertEqual(sms.sync(self.book, snapshots, now=self.now), {"orders": 0, "updated_cells": 0})
+        self.sheet.batch_update.assert_not_called()
+
     def test_sms_export_missing_text_and_dedupe(self):
         self.assertEqual(self.sync(dry_run=True)["orders"], 1)
         self.book.batch_update.assert_not_called()

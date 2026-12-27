@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from gspread.exceptions import APIError
 
 from services import nimbus_forms, nimbus_order_inbox
+from services.nimbus_export_details import ProjectIndex, company_id
 
 
 ISRAEL = ZoneInfo("Asia/Jerusalem")
@@ -143,14 +144,21 @@ def available_marker_id(original, occupied):
 def append_missing(spreadsheet, worksheet, candidates, known_branches, *, dry_run=False, restore=False):
     if not candidates:
         return 0
-    occupied = set()
-    if restore:
-        # Read markers BEFORE the rows. A later concurrent insert will either
-        # be visible in the rows or conflict atomically with our marker IDs.
-        metadata = spreadsheet.fetch_sheet_metadata(params={
-            "fields": "developerMetadata(metadataId)",
-        })
-        occupied = {item["metadataId"] for item in metadata.get("developerMetadata", [])}
+    # Read markers before rows, so a concurrent insert will be visible or
+    # conflict atomically. Only an explicit export may restore a deleted row.
+    metadata = spreadsheet.fetch_sheet_metadata(params={"fields": "developerMetadata(metadataId)"})
+    occupied = {item["metadataId"] for item in metadata.get("developerMetadata", [])}
+    if not restore:
+        cancelled = spreadsheet.worksheet("ביטולים").get("C:F")
+        if not cancelled or cancelled[0][1:4] != ["מס הזמנה נימבוס", "סטטוס", "מקור גיליון"]:
+            raise RuntimeError("Unexpected cancellations headers")
+        excluded = {(order_key(r[1]), r[0].strip()) for r in cancelled[1:]
+                    if len(r) >= 4 and r[3].strip() in {"הקלטת פתיח - אולפן", "- אולפן"}}
+        candidates = [(name, row) for name, row in candidates
+                      if order_metadata_id(order_key(row[4])) not in occupied
+                      and branch_metadata_id(name) not in occupied
+                      and (order_key(row[4]), row[3]) not in excluded
+                      and (order_key(row[4]), "") not in excluded]
     existing, branches = studio_sheet_keys(worksheet, known_branches)
     for attempt in range(2):
         pending = missing_candidates(candidates, existing, branches)
@@ -188,7 +196,10 @@ def recording_candidates(cards):
         return timestamp == float("-inf"), timestamp, card["order_number"]
 
     candidates = []
-    for card in sorted(cards, key=order_date):
+    cards = sorted(cards, key=order_date)
+    index = ProjectIndex(cards)
+    for card in cards:
+        card = index.for_export(card)
         if not export_project_number(card):
             continue
         name = branch_key(card.get("branch_name"))
@@ -196,6 +207,28 @@ def recording_candidates(cards):
         if name and sku:
             candidates.append((name, build_row(card, sku)))
     return candidates
+
+
+def studio_status(card, rows):
+    """A studio delivery is not the same as completion in the customer's system."""
+    order = card["order_number"]
+    key = order_key(order)
+    project = export_project_number(card)
+    business = company_id(card.get("business_id"))
+    matches = []
+    for row in rows:  # B:I
+        if len(row) < 4 or not key or order_key(row[3]) != key:
+            continue
+        if str(row[3]).strip().upper().startswith("ORD-") and str(row[3]).strip().upper() != order:
+            continue
+        if project and row[2].strip() and row[2].strip() != project:
+            continue
+        if business and company_id(row[0]) and company_id(row[0]) != business:
+            continue
+        matches.append(row[7].strip() if len(row) > 7 else "")
+    if len(matches) != 1 or matches[0] == "סטטוס":
+        return ""
+    return "ממתין להטמע" if matches[0] == "בוצע" else matches[0]
 
 
 def read_cursor(spreadsheet):

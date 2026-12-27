@@ -106,6 +106,7 @@ class NimbusOrderTests(unittest.TestCase):
         bot, human = Mock(id=2, row_count=200), Mock(id=3, row_count=200)
         bot.get.return_value = human.get.return_value = [header]
         book = Mock()
+        book.fetch_sheet_metadata.return_value = {}
         cancellations = Mock()
         cancellations.get.return_value = [["מס פרויקט הוט","מס הזמנה נימבוס","סטטוס","מקור גיליון"]]
         book.worksheet.side_effect = {"ביטולים": cancellations, app.RECORDING_OPENING_SHEET_NAME: studio,

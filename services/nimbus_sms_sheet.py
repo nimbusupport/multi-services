@@ -4,6 +4,7 @@ from datetime import datetime
 
 from services import nimbus_bot_sync as bot, nimbus_features as features, nimbus_forms as forms
 from services import nimbus_order_inbox as inbox, nimbus_recording_sync as studio
+from services.nimbus_export_details import ProjectIndex
 
 SMS = "SMS"
 CANCEL = "ביטולים"
@@ -165,13 +166,14 @@ def sync(book, snapshots, *, dry_run=False, status_only=False, now=None, refresh
             existing.setdefault(key, []).append((index, row + [""] * max(0, 18-len(row))))
 
     pending, updates = [], []
+    projects = ProjectIndex(s["card"] for s in snapshots)
     keys = Counter(studio.order_key(s["card"]["order_number"]) for s in snapshots)
     for snapshot in snapshots:
         card = snapshot["card"]
         key = studio.order_key(card["order_number"])
         if not key or key in cancelled or keys[key] != 1:
             continue
-        values = order_row(snapshot, now)
+        values = order_row({**snapshot, "card": projects.for_export(card)}, now)
         if not values:
             continue
         matches = matching_rows(existing.get(key, []), values)
@@ -185,6 +187,10 @@ def sync(book, snapshots, *, dry_run=False, status_only=False, now=None, refresh
                 pending.append(values)
             continue
         if len(matches) != 1:
+            continue
+        # Existing rows keep the original order's data, never another order's fields.
+        values = order_row(snapshot, now)
+        if not values:
             continue
         index, old = matches[0]
         if old[3].strip() and old[3].strip() != values[3]:

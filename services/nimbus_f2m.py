@@ -5,6 +5,7 @@ import re
 
 from services import nimbus_features as features, nimbus_forms as forms, nimbus_order_inbox as inbox
 from services.nimbus_recording_sync import ISRAEL, export_project_number, order_key
+from services.nimbus_export_details import ProjectIndex
 
 SHEET = "m2f / f2m"
 SKU = "HOT-000048"
@@ -20,7 +21,6 @@ def snapshots(request):
     while True:
         rows = request("GET", inbox.TABLE, params={
             "select": f"id,order_id,card,customer_domain,receipts:{features.STATUS}(feature_key)",
-            "card->items": 'cs.[{"sku":"HOT-000048"}]',
             "id": f"gt.{after}", "order": "id.asc", "limit": 100,
         }).json()
         yield from rows
@@ -38,7 +38,7 @@ def domain_value(value):
     return "" if text.lower() in {"accepted", "missing", "-", "#n/a", "#ref!"} else text
 
 
-def export_rows(snapshot, now):
+def export_rows(snapshot, now, projects=None):
     card = snapshot["card"]
     number = card["order_number"]
     if "mail_to_fax_emails" not in card:
@@ -46,7 +46,12 @@ def export_rows(snapshot, now):
         latest = forms.get_customer_card(number)
         if not latest or not any(forms.sku_key(i) == SKU for i in latest["items"]):
             raise RuntimeError("Cannot verify Mail to Fax configuration for " + number)
-        card = {**card, **latest}
+        card = {**card, **latest, **{k: card[k] for k in ("project_number", "site_number", "project_manager")
+                                    if card.get(k) and not latest.get(k)}}
+    if projects:
+        card = projects.for_export(card)
+    if not export_project_number(card):
+        return
     emails = card.get("mail_to_fax_emails") or [str(card.get("business_email") or "").strip()]
     domain = domain_value(inbox.with_customer_domain(card, snapshot).get("domain_number"))
     created = datetime.fromisoformat(card["created_at"].replace("Z", "+00:00"))
@@ -68,6 +73,8 @@ def export_rows(snapshot, now):
 
 
 def sync(book, orders, *, dry_run=False, request=None):
+    orders = list(orders)
+    projects = ProjectIndex(order["card"] for order in orders)
     candidates = defaultdict(list)
     for order in orders:
         card = order["card"]
@@ -105,9 +112,9 @@ def sync(book, orders, *, dry_run=False, request=None):
                    (not r[3] or r[3].strip() == export_project_number(card)) for r in existing[key]):
                 receipts.extend({"order_id": order["order_id"], "feature_key": k} for k in pending)
             continue
-        if not export_project_number(card) or card.get("status") in {"cancelled", "canceled", "draft", "price_offer"}:
+        if not export_project_number(projects.for_export(card)) or card.get("status") in {"cancelled", "canceled", "draft", "price_offer"}:
             continue
-        additions.extend(export_rows(order, now))
+        additions.extend(export_rows(order, now, projects))
     if not dry_run:
         if additions:
             end = len(rows) + len(additions)

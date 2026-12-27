@@ -8175,6 +8175,27 @@ def get_nimbus_customer_card(order_number):
     return nimbus_forms.get_customer_card(order_number)
 
 
+STUDIO_STATUS_CACHE = {}
+
+
+def customer_studio_status(card):
+    if not card or not any(nimbus_forms.recording_export_sku(item) and not item.get("completed")
+                           for item in card.get("features") or []):
+        return ""
+    try:
+        rows = cache_get(STUDIO_STATUS_CACHE)
+        if rows is None:
+            book = get_gspread_client().open_by_key(SPREADSHEET_ID)
+            data = book.worksheet(RECORDING_OPENING_SHEET_NAME).get("B:I")
+            if not data or len(data[0]) < 8 or data[0][3].strip() != "מס הזמנה נימבוס" or data[0][7].strip() != "סטטוס":
+                raise RuntimeError("Unexpected studio headers")
+            rows = cache_set(STUDIO_STATUS_CACHE, data[1:], 30)
+        return nimbus_recording_sync.studio_status(card, rows)
+    except (gspread.exceptions.GSpreadException, requests.RequestException, RuntimeError, ValueError) as exc:
+        app.logger.warning("Studio status unavailable: %s", type(exc).__name__)
+        return "סטטוס אולפן לא זמין"
+
+
 @app.get("/nimbus-360-central/customer/<order_number>")
 def nimbus_360_customer(order_number):
     if not session.get("logged_in"):
@@ -8206,6 +8227,7 @@ def nimbus_360_customer(order_number):
         domain_edit_url = url_for("nimbus_360_customer_domain", order_number=order_number)
     return render_template(
         "nimbus_360_customer.html", card=card, error=error, domain_edit_url=domain_edit_url,
+        studio_status=customer_studio_status(card),
         missing_project=bool(card and not nimbus_recording_sync.export_project_number(card)),
         whatsapp_number=nimbus_forms.whatsapp_number, recording_skus=nimbus_features.SERVICES["recording"],
     ), status, headers
@@ -8385,15 +8407,18 @@ def export_studio_order(order_number, sku, card=None):
         return api_error("לא ניתן לטעון את ההזמנה מ־Nimbus Forms כרגע", 502, "forms_unavailable")
     if not card or not any(item.get("recording_export_sku") == sku for item in card["features"]):
         return api_error("הקלטת הפתיח לא נמצאה בהזמנה", 404, "recording_not_found")
-    if not nimbus_recording_sync.export_project_number(card):
-        return api_error("יש להזין מספר פרויקט בהזמנה לפני הוספתה לגיליון האולפן", 422, "project_number_missing")
     branch = nimbus_recording_sync.branch_key(card.get("branch_name"))
     if not branch:
         return api_error("שם הסניף חסר בהזמנה ולכן לא ניתן לבדוק כפילות", 422, "branch_name_missing")
     try:
-        cards = nimbus_recording_sync.inbox_cards(
-            _supabase_request, "id,order_number,branch_name:card->>branch_name",
-        ) if nimbus_order_inbox.enabled() else [card]
+        cards = list(nimbus_recording_sync.inbox_cards(
+            _supabase_request, "id,order_number,branch_name:card->>branch_name,business_id:card->>business_id,"
+            "project_number:card->>project_number,site_number:card->>site_number,project_manager:card->project_manager,"
+            "project_completion:card->>project_completion,status:card->>status",
+        )) if nimbus_order_inbox.enabled() else [card]
+        card = nimbus_recording_sync.ProjectIndex(cards).for_export(card)
+        if not nimbus_recording_sync.export_project_number(card):
+            return api_error("יש להזין מספר פרויקט בהזמנה לפני הוספתה לגיליון האולפן", 422, "project_number_missing")
         branches = nimbus_recording_sync.branch_index(cards)
         added = nimbus_recording_sync.append_missing(
             spreadsheet, worksheet, [(branch, nimbus_recording_sync.build_row(card, sku))], branches,
