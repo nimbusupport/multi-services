@@ -48,6 +48,7 @@ const REPORT_KEYS = PAGE_GROUPS.find(group => group.key === "reports").pages.map
 const PAGE_OPTIONS = PAGE_GROUPS.flatMap((group) => group.pages);
 const LANDING_LABELS = {
   "/home": "בית",
+  "/nimbus-360-central": "Nimbus 360 Central",
   "/dashboard-services": "שירותים",
   "/dashboard-service-tickets": "קריאות שירות",
   "/dashboard-reports": "דוחות",
@@ -176,7 +177,7 @@ function hasAnyPage(pageKeys, keys) {
 
 function canUseHomeDashboard(pageKeys) {
   let groupCount = 0;
-  if (hasAnyPage(pageKeys, ["bot", "sms", "f2m", "recording_storage", "human_service", "record"])) {
+  if (hasAnyPage(pageKeys, ["nimbus_360", "bot", "sms", "f2m", "recording_storage", "human_service", "record"])) {
     groupCount += 1;
   }
   if (hasAnyPage(pageKeys, REPORT_KEYS)) {
@@ -228,6 +229,7 @@ function landingOptionsForSelection(pageKeys) {
   if (selected.has("user_management")) pushOption("/user-management");
   if (selected.has("configuration")) pushOption("/configuration");
   if (selected.has("portals")) pushOption("/portals");
+  if (selected.has("nimbus_360")) pushOption("/nimbus-360-central");
 
   return options.length ? options : [{ value: "", label: "בחרו הרשאות תחילה" }];
 }

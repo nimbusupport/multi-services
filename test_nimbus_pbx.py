@@ -27,11 +27,26 @@ class LocalPbxTest(TestCase):
     def login(self, access):
         with self.client.session_transaction() as session:
             session.update(logged_in=True, username="employee@example.com", role="user",
-                           allowed_pages=["home", "sms", "features_report"], access_level=access)
+                           allowed_pages=["home", "sms", "features_report", "nimbus_360"], access_level=access)
 
     def secret(self, target, run_id="demo", origin="http://localhost"):
         return self.client.post(self.path + "/pbx/password", headers={"Origin": origin},
                                 json={"target": target, "run_id": run_id})
+
+    def test_nimbus_permission_is_independent_of_home(self):
+        self.login("read_only")
+        with self.client.session_transaction() as session:
+            session["allowed_pages"] = ["nimbus_360"]
+        self.assertEqual(self.client.get("/nimbus-360-central").status_code, 200)
+        self.assertEqual(self.client.get(self.path).status_code, 200)
+        self.assertEqual(self.client.get("/home").location, "/nimbus-360-central")
+        with self.client.session_transaction() as session:
+            session.update(allowed_pages=["home", "sms", "features_report"], access_level="read_write")
+        self.assertNotIn(b"/nimbus-360-central", self.client.get("/home").data)
+        self.assertEqual(self.client.get("/nimbus-360-central").location, "/home")
+        self.assertEqual(self.client.get(self.path).location, "/home")
+        self.assertEqual(self.client.get("/nimbus-360-central-data").status_code, 403)
+        self.assertEqual(self.secret("200").status_code, 403)
 
     def test_card_never_contains_passwords(self):
         self.login("read_write")

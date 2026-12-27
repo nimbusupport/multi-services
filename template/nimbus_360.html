@@ -11,7 +11,11 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
+      {% if nav_can_access_home %}
       <a class="back-link" href="{{ url_for('home') }}"><span aria-hidden="true">→</span> לדאשבורד</a>
+      {% else %}
+      <a class="back-link" href="/logout">התנתקות</a>
+      {% endif %}
       <button class="theme-toggle" type="button" id="theme-toggle" aria-label="מעבר למצב כהה" aria-pressed="false">
         <span class="theme-moon" aria-hidden="true">☾</span><span class="theme-sun" aria-hidden="true">☀</span>
       </button>

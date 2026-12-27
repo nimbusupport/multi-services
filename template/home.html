@@ -26,6 +26,7 @@
     </section>
 
     <section class="card-grid">
+      {% if nav_can_access_nimbus_360 %}
       <a class="service-card-link" href="{{ url_for('nimbus_360_central') }}" aria-label="Nimbus 360 Central">
         <article class="service-card theme-nimbus-central">
           <div class="card-hero">
@@ -37,6 +38,7 @@
           </div>
         </article>
       </a>
+      {% endif %}
 
       <a class="service-card-link" href="/dashboard-services" aria-label="פתח שירותי פיצ'רים מרוכזים">
         <article class="service-card theme-services">

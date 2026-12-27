@@ -400,6 +400,7 @@ PAGE_GROUPS = [
         {"key": "user_management", "label": "ניהול משתמשים"},
     ]},
     {"key": "services", "title": "שירותים", "pages": [
+        {"key": "nimbus_360", "label": "Nimbus 360 Central"},
         {"key": "bot", "label": "בוט"},
         {"key": "sms", "label": "SMS"},
         {"key": "f2m", "label": "F2M"},
@@ -1406,7 +1407,7 @@ def can_access_reports_dashboard():
 def permission_group_keys(allowed_pages=None):
     allowed = set(allowed_pages or allowed_pages_for_current_user())
     groups = set()
-    if allowed.intersection({"sms", "bot", "f2m", "recording_storage", "human_service", "record"}):
+    if allowed.intersection({"sms", "bot", "f2m", "recording_storage", "human_service", "record", "nimbus_360"}):
         groups.add("services")
     if allowed.intersection(REPORT_ALLOWED_PAGES):
         groups.add("reports")
@@ -1453,6 +1454,8 @@ def first_service_route(allowed_pages=None):
         return "/human-service"
     if "record" in allowed:
         return "/record"
+    if "nimbus_360" in allowed:
+        return "/nimbus-360-central"
     return "/sms"
 
 
@@ -1491,6 +1494,8 @@ def landing_page_options_for_allowed_pages(allowed_pages):
         options.append("/configuration")
     if "portals" in allowed:
         options.append("/portals")
+    if "nimbus_360" in allowed:
+        options.append("/nimbus-360-central")
     return list(dict.fromkeys(options))
 
 
@@ -1552,6 +1557,8 @@ def first_allowed_route():
         return url_for("configuration_page")
     if "portals" in allowed:
         return url_for("portals_page")
+    if "nimbus_360" in allowed:
+        return url_for("nimbus_360_central")
     return url_for("home")
 
 
@@ -1569,6 +1576,7 @@ def inject_navigation_permissions():
     single_ticket_key = ticket_keys[0] if len(ticket_keys) == 1 else ""
     return {
         "nav_can_access_home": can_access_home_dashboard() if session.get("logged_in") else False,
+        "nav_can_access_nimbus_360": "nimbus_360" in allowed,
         "nav_can_access_portals": "portals" in allowed,
         "nav_can_access_tickets": bool(allowed.intersection(TICKETS_ONLY_ALLOWED_PAGES)),
         "nav_tickets_route": first_ticket_route(allowed) if ticket_keys else url_for("support_tickets_page"),
@@ -1675,10 +1683,13 @@ def route_page_key(path):
         return "dashboard_reports"
     if normalized_path == "/portals":
         return "portals"
-    if normalized_path.startswith(("/dashboard-data", "/nimbus-360-central/customer/")) or normalized_path in {
-        "/home",
+    if normalized_path.startswith("/nimbus-360-central/customer/") or normalized_path in {
         "/nimbus-360-central",
         "/nimbus-360-central-data",
+    }:
+        return "nimbus_360"
+    if normalized_path.startswith("/dashboard-data") or normalized_path in {
+        "/home",
         "/dashboard-services",
         "/dashboard-service-tickets",
         "/dashboard-service-tickets",
