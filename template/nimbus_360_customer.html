@@ -233,7 +233,7 @@
           <span class="card-order-count">{{ card.features|length }}</span>
           <span class="card-order-chevron" aria-hidden="true">⌄</span>
         </button>
-        {% if pbx_local %}
+        {% if pbx_enabled %}
         <button type="button" id="card-pbx-toggle" class="card-order-toggle" aria-expanded="false" aria-controls="card-pbx-body">
           <span class="cart-icon pbx-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
@@ -253,11 +253,11 @@
       <section id="card-features-body" class="card-order-body" aria-labelledby="card-features-toggle" hidden>
         {{ items_table(card.features, 'אין פיצ׳רים בהזמנה זו', card.order_number) }}
       </section>
-      {% if pbx_local %}
+      {% if pbx_enabled %}
       <section id="card-pbx-body" class="card-order-body" aria-labelledby="card-pbx-toggle" hidden
                {% if pbx and pbx_can_reveal %}data-url="{{ url_for('nimbus_pbx_password', order_number=card.order_number) }}" data-run-id="{{ pbx.run_id }}"{% endif %}>
         {% if pbx_error %}
-          <p role="alert">לא ניתן לקרוא את פרטי המרכזייה בחשבון Windows הנוכחי.</p>
+          <p role="alert">לא ניתן לטעון את פרטי המרכזייה כרגע.</p>
         {% elif not pbx %}
           <p class="card-empty">עדיין לא התקבלו פרטי מרכזייה להזמנה זו מ־Domain v3.0.</p>
         {% else %}

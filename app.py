@@ -8203,13 +8203,62 @@ def local_pbx_enabled():
             and request.host.partition(":")[0] in {"localhost", "127.0.0.1"})
 
 
+def shared_pbx_enabled():
+    return bool(os.getenv("NIMBUS_PBX_KEY"))
+
+
+def pbx_request(method, path, **kwargs):
+    key = os.environ["SUPABASE_SERVICE_ROLE_KEY"].strip()
+    headers = {"apikey": key}
+    if not key.startswith("sb_secret_"):
+        headers["Authorization"] = "Bearer " + key
+    response = requests.request(method, f"{SUPABASE_URL}/rest/v1/{path}", headers=headers,
+                                params=kwargs.get("params"), json=kwargs.get("json_body"),
+                                timeout=8, allow_redirects=False)
+    if response.status_code != 200:
+        raise RuntimeError("PBX storage unavailable")
+    return response
+
+
+def load_pbx(order_number):
+    if shared_pbx_enabled():
+        return nimbus_pbx.shared_load(pbx_request, order_number)
+    return nimbus_pbx.load(order_number)
+
+
+@app.post("/api/nimbus-pbx/setup")
+def receive_pbx_setup():
+    if not shared_pbx_enabled():
+        return jsonify(ok=False), 503
+    auth = request.headers.get("Authorization", "")
+    if not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", auth):
+        return jsonify(ok=False), 403
+    if not request.is_json or not 0 < (request.content_length or 0) <= 65536:
+        return jsonify(ok=False), 400
+    data = request.get_json(silent=True)
+    if not nimbus_pbx.valid_setup(data):
+        return jsonify(ok=False), 400
+    try:
+        devices = pbx_request("GET", "nimbus_pbx_devices", params={
+            "token_hash": "eq." + hashlib.sha256(auth[7:].encode()).hexdigest(),
+            "enabled": "is.true", "select": "technician", "limit": 1,
+        }).json()
+        if not devices or devices[0]["technician"] != data["created_by"]:
+            return jsonify(ok=False), 403
+        if not nimbus_pbx.store(pbx_request, data):
+            return jsonify(ok=False), 409
+    except (OSError, RuntimeError, KeyError, ValueError, TypeError):
+        return jsonify(ok=False), 503
+    return jsonify(ok=True, run_id=data["run_id"]), 200, {"Cache-Control": "no-store"}
+
+
 def may_view_pbx_passwords():
     return session.get("logged_in") and current_user_can_write() and user_can_access_page("home")
 
 
 @app.post("/nimbus-360-central/customer/<order_number>/pbx/password")
 def nimbus_pbx_password(order_number):
-    if not local_pbx_enabled() or not nimbus_forms.ORDER_NUMBER.fullmatch(order_number):
+    if not (shared_pbx_enabled() or local_pbx_enabled()) or not nimbus_forms.ORDER_NUMBER.fullmatch(order_number):
         return jsonify(ok=False), 404
     if (not may_view_pbx_passwords()
             or request.headers.get("Origin") != request.host_url.rstrip("/") or not request.is_json):
@@ -8218,7 +8267,7 @@ def nimbus_pbx_password(order_number):
     if not isinstance(payload, dict) or not isinstance(payload.get("target"), str):
         return jsonify(ok=False), 400
     try:
-        record = nimbus_pbx.load(order_number)
+        record = load_pbx(order_number)
         if not record or record["run_id"] != payload.get("run_id"):
             return jsonify(ok=False), 409
         target = payload["target"]
@@ -8228,7 +8277,7 @@ def nimbus_pbx_password(order_number):
                 return jsonify(ok=False, error="missing_password"), 422
             return jsonify(ok=True, extensions=lines), 200, {"Cache-Control": "private, no-store"}
         password = record["password"] if target == "cdruser" else record["extensions"].get(target)
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
         return jsonify(ok=False), 503
     if not password:
         return jsonify(ok=False), 404
@@ -8263,18 +8312,18 @@ def nimbus_360_customer(order_number):
         headers["Retry-After"] = retry_after
     domain_edit_url = ""
     pbx = None
-    pbx_local = bool(card and local_pbx_enabled())
+    pbx_enabled = bool(card and (shared_pbx_enabled() or local_pbx_enabled()))
     pbx_error = False
-    if pbx_local:
+    if pbx_enabled:
         try:
-            pbx = nimbus_pbx.overview(nimbus_pbx.load(order_number))
-        except (OSError, ValueError, KeyError, TypeError):
+            pbx = nimbus_pbx.overview(load_pbx(order_number))
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
             pbx_error = True
     if card is not None and nimbus_order_inbox.enabled() and current_user_can_write():
         domain_edit_url = url_for("nimbus_360_customer_domain", order_number=order_number)
     return render_template(
         "nimbus_360_customer.html", card=card, error=error, domain_edit_url=domain_edit_url,
-        pbx=pbx, pbx_local=pbx_local, pbx_error=pbx_error, pbx_can_reveal=may_view_pbx_passwords(),
+        pbx=pbx, pbx_enabled=pbx_enabled, pbx_error=pbx_error, pbx_can_reveal=may_view_pbx_passwords(),
         studio_status=customer_studio_status(card),
         missing_project=bool(card and not nimbus_recording_sync.export_project_number(card)),
         whatsapp_number=nimbus_forms.whatsapp_number, recording_skus=nimbus_features.SERVICES["recording"],

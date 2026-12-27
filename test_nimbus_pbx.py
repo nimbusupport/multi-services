@@ -80,3 +80,43 @@ class LocalPbxTest(TestCase):
             html = self.client.get(self.path).get_data(as_text=True)
             self.assertIn("עדיין לא התקבלו", html)
             self.assertNotIn("data-pbx-target", html)
+
+    def test_shared_handoff(self):
+        import os
+        from cryptography.fernet import Fernet
+        from unittest.mock import Mock
+        saved = []
+
+        def storage(method, path, **kwargs):
+            result = Mock()
+            if path == "nimbus_pbx_devices":
+                result.json.return_value = [{"technician": "Test User"}]
+            elif path == "rpc/nimbus_store_pbx":
+                payload = kwargs["json_body"]
+                self.assertNotIn("test-ext-secret", payload["p_data"])
+                saved.append(dict(run_id=payload["p_run"], domain=payload["p_domain"],
+                                  encrypted_data=payload["p_data"]))
+                result.json.return_value = True
+            else:
+                self.assertEqual(path, "nimbus_pbx_setups")
+                result.json.return_value = saved
+            return result
+
+        self.sample.update(run_id="a"*32, domain_created_at="2025-01-01T12:00:00+00:00")
+        auth = {"Authorization": "Bearer " + "x"*43}
+        url = "/api/nimbus-pbx/setup"
+        with patch.dict(os.environ, NIMBUS_PBX_KEY=Fernet.generate_key().decode()), \
+                patch.object(app, "local_pbx_enabled", return_value=False), \
+                patch.object(app, "pbx_request", side_effect=storage):
+            self.assertEqual(self.client.post(url, json=self.sample).status_code, 403)
+            self.assertEqual(self.client.post(url, json=dict(self.sample, created_by="other"), headers=auth).status_code, 403)
+            self.assertEqual(self.client.post(url, json=self.sample, headers=auth).status_code, 200)
+            self.login("read_only")
+            html = self.client.get(self.path).get_data(as_text=True)
+            self.assertIn("פרטי מרכזייה", html)
+            self.assertNotIn("test-ext-secret", html)
+            self.assertEqual(self.secret("200", "a"*32).status_code, 403)
+            self.login("read_write")
+            self.assertEqual(self.secret("200", "a"*32).json["password"], "test-ext-secret")
+            saved[0]["encrypted_data"] = "invalid"
+            self.assertEqual(self.secret("200", "a"*32).status_code, 503)

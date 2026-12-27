@@ -1,4 +1,4 @@
-"""Read the local Windows user's encrypted Domain v3 handoff by exact order."""
+"""Encrypted Domain v3 handoff by exact order, shared or local."""
 import ctypes
 from ctypes import wintypes
 from datetime import datetime
@@ -45,3 +45,59 @@ def overview(data):
         "run_id": data["run_id"],
         "extensions": [(number, bool(secret)) for number, secret in data["extensions"].items()],
     }
+
+
+def _cipher():
+    from cryptography.fernet import Fernet
+    return Fernet(os.environ["NIMBUS_PBX_KEY"].strip().encode())
+
+
+def shared_load(request, order):
+    from cryptography.fernet import InvalidToken
+    rows = request("GET", "nimbus_pbx_setups", params={
+        "order_number": "eq." + order, "select": "run_id,domain,encrypted_data", "limit": 1,
+    }).json()
+    if not rows:
+        return None
+    row = rows[0]
+    try:
+        record = json.loads(_cipher().decrypt(row["encrypted_data"].encode()))
+    except InvalidToken:
+        raise ValueError("Invalid PBX data") from None
+    if (record["order"], record["domain"], record["run_id"]) != (order, row["domain"], row["run_id"]):
+        raise ValueError("PBX order mismatch")
+    return record
+
+
+def valid_setup(record):
+    fields = {"order", "domain", "password", "username", "run_id", "created_by", "domain_created_at"}
+    if not isinstance(record, dict) or set(record) != fields | {"extensions"}:
+        return False
+
+    def valid_text(value):
+        return isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable()
+
+    if not all(valid_text(record[k]) for k in fields):
+        return False
+    lines = record["extensions"]
+    if (not re.fullmatch(r"ORD-[0-9]{4}-[0-9]{1,12}", record["order"])
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", record["domain"])
+            or not re.fullmatch(r"[0-9a-f]{32}", record["run_id"])
+            or not isinstance(lines, dict) or not 1 <= len(lines) <= 100
+            or not all(re.fullmatch("[0-9]{1,12}", n) and (v is None or valid_text(v)) for n, v in lines.items())):
+        return False
+    from datetime import timezone, timedelta
+    try:
+        created = datetime.fromisoformat(record["domain_created_at"])
+        return created.tzinfo is not None and created <= datetime.now(timezone.utc) + timedelta(minutes=10)
+    except ValueError:
+        return False
+
+
+def store(request, record):
+    encrypted = _cipher().encrypt(json.dumps(record, ensure_ascii=False).encode()).decode()
+    ok = request("POST", "rpc/nimbus_store_pbx", json_body={
+        "p_order": record["order"], "p_domain": record["domain"], "p_run": record["run_id"],
+        "p_created": record["domain_created_at"], "p_data": encrypted,
+    }).json()
+    return ok is True and shared_load(request, record["order"]) == record
