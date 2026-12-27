@@ -18,6 +18,29 @@ def receipt(number, cgr, pending=False):
 
 
 class NimbusReportTests(unittest.TestCase):
+    @patch.dict("os.environ", DAILY_FEATURES_TOKEN="test-token")
+    @patch("app.israel_now")
+    @patch("app.send_plain_email")
+    def test_daily_features(self, send, now):
+        from datetime import datetime
+        from io import BytesIO
+        from openpyxl import load_workbook
+        client = app.app.test_client()
+        path = "/api/cron/completed-features"
+        headers = {"Authorization": "Bearer test-token"}
+        self.assertEqual(client.post(path).status_code, 401)
+        now.return_value = datetime(2026, 12, 27, 19)
+        response = client.post(path, headers=headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        with patch.object(app, "get_feature_report_counts", return_value={"rows": []}):
+            self.assertEqual(client.post(path, headers=headers).status_code, 204)
+        send.assert_not_called()
+        sheet = load_workbook(BytesIO(response.data)).active
+        self.assertEqual(sheet.title, "פיצ'רים לאחר ביצוע")
+        report = app.get_feature_report_counts("2026-12")
+        self.assertEqual([[v or "" for v in row] for row in sheet.values], [report["headers"], *report["rows"]])
+
     def setUp(self):
         self.all_services = app.FEATURE_REPORT_SERVICES.copy()
         self.cards = [card("00905", " מעיין  כהן "), card("00906", "דנה כהן"),

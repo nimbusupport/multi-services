@@ -274,7 +274,23 @@
           <h2 id="order-title">פרטי ההזמנה</h2>
           <dl>
             {{ field('מס׳ הזמנה', card.order_number, direction='ltr') }}
-            {{ field('מס׳ פרויקט', card.project_number, direction='ltr') }}
+            {% if missing_project and domain_edit_url and card.order_id %}
+              <div class="card-field">
+                <dt>מס׳ פרויקט</dt>
+                <dd class="project-completion">
+                  <form class="domain-editor" hidden data-project-form data-order-id="{{ card.order_id }}"
+                        action="{{ url_for('nimbus_complete_project', order_number=card.order_number) }}" method="post">
+                    <input name="project_number" dir="ltr" aria-label="מס׳ פרויקט" inputmode="numeric"
+                           required pattern="[0-9]*[1-9][0-9]*" maxlength="20" placeholder="מס׳ פרויקט" disabled>
+                    <button type="submit" class="domain-save" disabled>שמירה</button>
+                  </form>
+                  <small role="status" data-project-status>מחפש פרויקט לפי ח״פ…</small>
+                  <button type="button" data-project-retry hidden>בדיקה חוזרת</button>
+                </dd>
+              </div>
+            {% else %}
+              {{ field('מס׳ פרויקט', card.project_number, direction='ltr') }}
+            {% endif %}
             {{ field('סטטוס', card.status, 'status') }}
             {{ field('כתובת', card.address, waze=true) }}
             {{ field('נוצר בתאריך', card.created_at, 'date') }}

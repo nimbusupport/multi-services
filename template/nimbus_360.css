@@ -289,6 +289,9 @@ tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
   color: var(--ink);
 }
 .domain-save { color: var(--success); }
+.card-field dd.project-completion { flex-wrap: wrap; }
+.project-completion small { color: var(--muted); }
+.project-completion button { padding: .3rem .65rem; border: 1px solid var(--accent); border-radius: 6px; color: var(--accent); background: var(--surface); cursor: pointer; }
 .customer-domain-value { white-space: nowrap; }
 .customer-domain:has(.domain-editor:not([hidden])) { cursor: default; }
 .customer-domain .domain-editor input { width: 7rem; }

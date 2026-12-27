@@ -127,16 +127,40 @@ def missing_candidates(candidates, existing, branches):
     return pending
 
 
-def append_missing(spreadsheet, worksheet, candidates, known_branches, *, dry_run=False):
+def available_marker_id(original, occupied):
+    # A row deletion does not remove spreadsheet-level metadata. Concurrent
+    # restores must choose the same replacement ID so only one batch can win.
+    candidate = original
+    attempt = 0
+    while candidate in occupied:
+        attempt += 1
+        digest = hashlib.sha256(f"restore:{original}:{attempt}".encode()).digest()
+        candidate = 1 + int.from_bytes(digest[:8], "big") % 99_999_999
+    occupied.add(candidate)
+    return candidate
+
+
+def append_missing(spreadsheet, worksheet, candidates, known_branches, *, dry_run=False, restore=False):
     if not candidates:
         return 0
+    occupied = set()
+    if restore:
+        # Read markers BEFORE the rows. A later concurrent insert will either
+        # be visible in the rows or conflict atomically with our marker IDs.
+        metadata = spreadsheet.fetch_sheet_metadata(params={
+            "fields": "developerMetadata(metadataId)",
+        })
+        occupied = {item["metadataId"] for item in metadata.get("developerMetadata", [])}
     existing, branches = studio_sheet_keys(worksheet, known_branches)
     for attempt in range(2):
         pending = missing_candidates(candidates, existing, branches)
         if not pending or dry_run:
             return len(pending)
-        requests = [create_metadata(order_metadata_id(key), ORDER_KEY, key) for key in pending]
-        requests.extend(create_metadata(branch_metadata_id(name), BRANCH_KEY, key) for key, (name, _) in pending.items())
+        reserved = occupied.copy()
+        requests = [create_metadata(available_marker_id(order_metadata_id(key), reserved), ORDER_KEY, key)
+                    for key in pending]
+        requests.extend(create_metadata(available_marker_id(branch_metadata_id(name), reserved), BRANCH_KEY, key)
+                        for key, (name, _) in pending.items())
         requests.append({"appendCells": {
             "sheetId": worksheet.id,
             "fields": "userEnteredValue",

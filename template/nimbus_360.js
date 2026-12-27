@@ -411,6 +411,62 @@
     const domainField = main.querySelector("[data-domain-field]");
     if (domainField) setupDomainEditor(domainField);
 
+    const projectForm = main.querySelector("[data-project-form]");
+    if (projectForm) {
+      const input = projectForm.elements.project_number;
+      const save = projectForm.querySelector("button");
+      const hint = main.querySelector("[data-project-status]");
+      const retry = main.querySelector("[data-project-retry]");
+      retry.addEventListener("click", () => completeProject(true));
+      async function completeProject(auto) {
+        retry.hidden = true;
+        input.disabled = save.disabled = true;
+        hint.textContent = auto ? "מחפש פרויקט לפי ח״פ…" : "שומר…";
+        try {
+          const response = await fetch(projectForm.action, {
+            method: "PATCH", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({order_id: projectForm.dataset.orderId, auto,
+              project_number: auto ? null : input.value.trim()}),
+          });
+          const result = await response.json();
+          if (!response.ok || !result.ok) throw new Error(result.message);
+          if (result.project_number) {
+            const value = document.createElement("bdi");
+            value.dir = "ltr";
+            value.textContent = result.project_number;
+            projectForm.replaceWith(value);
+            hint.textContent = result.state === "existing" ? " כבר קיים בהזמנה" :
+              result.automatic ? " הושלם לפי ח״פ" : " נשמר";
+            if (result.studio) {
+              hint.textContent += " · " + result.studio.message;
+              if (result.studio.ok) {
+                for (const button of main.querySelectorAll("[data-recording-export]")) {
+                  button.disabled = true;
+                  button.textContent = result.studio.added ? "נוסף לגיליון" : "כבר קיים בגיליון";
+                }
+              }
+            }
+            return;
+          }
+          hint.textContent = result.state === "ambiguous" ?
+            "נמצאו כמה פרויקטים לח״פ זה. יש להזין מספר ידנית." : "יש להזין מספר פרויקט ידנית.";
+        } catch (error) {
+          hint.textContent = error instanceof SyntaxError ? "בדיקת הפרויקט נכשלה" : error.message;
+          if (auto) {
+            retry.hidden = false;
+            return;
+          }
+        }
+        projectForm.hidden = false;
+        input.disabled = save.disabled = false;
+      }
+      projectForm.addEventListener("submit", event => {
+        event.preventDefault();
+        completeProject(false);
+      });
+      completeProject(true);
+    }
+
     main.addEventListener("click", async (event) => {
       const exportButton = event.target.closest("[data-recording-export]");
       if (exportButton) {

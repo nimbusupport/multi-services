@@ -8206,6 +8206,7 @@ def nimbus_360_customer(order_number):
         domain_edit_url = url_for("nimbus_360_customer_domain", order_number=order_number)
     return render_template(
         "nimbus_360_customer.html", card=card, error=error, domain_edit_url=domain_edit_url,
+        missing_project=bool(card and not nimbus_recording_sync.export_project_number(card)),
         whatsapp_number=nimbus_forms.whatsapp_number, recording_skus=nimbus_features.SERVICES["recording"],
     ), status, headers
 
@@ -8273,6 +8274,52 @@ def nimbus_customer_recordings(order_number, file_id=None):
         return api_error("לא ניתן לטעון את ההקלטות כרגע", 502, "recording_unavailable")
 
 
+@app.patch("/nimbus-360-central/customer/<order_number>/project")
+def nimbus_complete_project(order_number):
+    if not session.get("logged_in"):
+        return api_error("יש להתחבר כדי להשלים מספר פרויקט", 401, "login_required")
+    if not current_user_can_write():
+        return api_error("למשתמש זה מוגדרת הרשאת קריאה בלבד", 403, "access_denied")
+    data = request.get_json(silent=True)
+    if not nimbus_forms.ORDER_NUMBER.fullmatch(order_number) or not isinstance(data, dict):
+        return api_error("הזמנה לא תקינה", 400, "invalid_order")
+    try:
+        order_id = str(UUID(str(data.get("order_id"))))
+    except ValueError:
+        return api_error("הזמנה לא תקינה", 400, "invalid_order")
+    project = data.get("project_number")
+    if data.get("auto") is not True or project is not None:
+        if not isinstance(project, str) or len(project) > 20 or not nimbus_recording_sync.export_project_number(data):
+            return api_error("יש להזין מספר פרויקט תקין", 400, "invalid_project")
+        project = project.strip()
+    if not nimbus_order_inbox.enabled() or not supabase_ticketing_enabled():
+        return api_error("שמירת מספר הפרויקט אינה זמינה", 503, "storage_unavailable")
+    try:
+        result = _supabase_request("POST", "rpc/nimbus_complete_project", json_body={
+            "p_order": order_number, "p_id": order_id, "p_project": project,
+        }).json()
+    except (requests.RequestException, RuntimeError, ValueError) as exc:
+        app.logger.warning("Project completion failed: %s", type(exc).__name__)
+        return api_error("לא ניתן לשמור מספר פרויקט כרגע", 502, "project_failed")
+    if result["state"] == "missing":
+        return api_error("ההזמנה לא נמצאה", 404, "order_not_found")
+    if result["state"] == "saved":
+        invalidate_feature_report_cache()
+        try:
+            card = get_nimbus_customer_card(order_number)
+            if not card or str(card.get("order_id")) != order_id:
+                raise RuntimeError("Order changed during project completion")
+            sku = next((item["recording_export_sku"] for item in card.get("features", [])
+                        if item.get("recording_export_sku") and not item.get("completed")), None)
+            if sku:
+                response = app.make_response(export_studio_order(order_number, sku, card))
+                result["studio"] = response.get_json()
+        except (requests.RequestException, RuntimeError, ValueError, gspread.exceptions.GSpreadException) as exc:
+            app.logger.warning("Project saved but studio export failed: %s", type(exc).__name__)
+            result["studio"] = {"ok": False, "message": "לא ניתן להוסיף לגיליון האולפן כרגע"}
+    return jsonify(ok=True, **result)
+
+
 @app.patch("/nimbus-360-central/customer/<order_number>/domain")
 def nimbus_360_customer_domain(order_number):
     if not session.get("logged_in"):
@@ -8313,6 +8360,10 @@ def nimbus_360_recording_export(order_number, sku):
         return api_error("למשתמש זה מוגדרת הרשאת קריאה בלבד", 403, "access_denied")
     if not request.is_json or not nimbus_forms.ORDER_NUMBER.fullmatch(order_number) or sku not in nimbus_forms.RECORDING_OPENING_SKUS:
         return api_error("מספר ההזמנה או פריט ההקלטה אינו תקין", 400, "invalid_recording_export")
+    return export_studio_order(order_number, sku)
+
+
+def export_studio_order(order_number, sku, card=None):
     duplicate = {"ok": True, "added": False, "message": "הזמנה קיימת בגיליון"}
     try:
         spreadsheet = get_gspread_client().open_by_key(SPREADSHEET_ID)
@@ -8323,7 +8374,8 @@ def nimbus_360_recording_export(order_number, sku):
         app.logger.warning("Nimbus recording export Sheets lookup failed: %s", type(exc).__name__)
         return api_error("לא ניתן לבדוק את גיליון הקלטות הפתיח כרגע", 502, "sheet_unavailable")
     try:
-        card = get_nimbus_customer_card(order_number)
+        if card is None:
+            card = get_nimbus_customer_card(order_number)
     except nimbus_forms.FormsRateLimitError as exc:
         response, status = api_error("Nimbus Forms עמוס כרגע. נסה/י שוב בעוד רגע.", 429, "forms_rate_limited")
         response.headers["Retry-After"] = exc.retry_after
@@ -8331,7 +8383,7 @@ def nimbus_360_recording_export(order_number, sku):
     except (nimbus_forms.FormsConfigurationError, nimbus_forms.FormsResponseError, requests.RequestException, RuntimeError) as exc:
         app.logger.warning("Nimbus recording export Forms lookup failed: %s", type(exc).__name__)
         return api_error("לא ניתן לטעון את ההזמנה מ־Nimbus Forms כרגע", 502, "forms_unavailable")
-    if not card or not any(item["recording_export_sku"] == sku for item in card["features"]):
+    if not card or not any(item.get("recording_export_sku") == sku for item in card["features"]):
         return api_error("הקלטת הפתיח לא נמצאה בהזמנה", 404, "recording_not_found")
     if not nimbus_recording_sync.export_project_number(card):
         return api_error("יש להזין מספר פרויקט בהזמנה לפני הוספתה לגיליון האולפן", 422, "project_number_missing")
@@ -8345,6 +8397,7 @@ def nimbus_360_recording_export(order_number, sku):
         branches = nimbus_recording_sync.branch_index(cards)
         added = nimbus_recording_sync.append_missing(
             spreadsheet, worksheet, [(branch, nimbus_recording_sync.build_row(card, sku))], branches,
+            restore=True,
         )
     except (gspread.exceptions.GSpreadException, requests.RequestException, RuntimeError) as exc:
         app.logger.warning("Nimbus recording export Sheets request failed: %s", type(exc).__name__)
@@ -9054,9 +9107,36 @@ def report_mail_parameters():
     return email.strip(), month
 
 
+@app.post("/api/cron/completed-features")
+def daily_completed_features():
+    token = os.getenv("DAILY_FEATURES_TOKEN", "").strip()
+    auth = request.headers.get("Authorization", "")
+    if not token or not secrets.compare_digest(auth.encode(), f"Bearer {token}".encode()):
+        return jsonify(ok=False), 401
+    month = israel_now().strftime("%Y-%m")
+    try:
+        report = get_feature_report_counts(month, use_cache=False, allow_stale_on_error=False)
+        if not report["rows"]:
+            return "", 204, {"Cache-Control": "no-store"}
+        content = completed_features_excel(report, report["rows"])
+        response = send_file(io.BytesIO(content), as_attachment=True,
+                             download_name=f"Nimbus-Completed-Features-{month}.xlsx",
+                             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+    except Exception as exc:
+        app.logger.warning("Daily features export failed (%s)", type(exc).__name__)
+        return jsonify(ok=False), 502
+
+
+def completed_features_excel(report, rows):
+    from services.report_excel import text_workbook
+    return text_workbook("פיצ'רים לאחר ביצוע", report["headers"], rows,
+                         (18, 34, 34, 18, 25, 22, 34, 22, 14))
+
+
 @app.post("/features-report-send")
 def features_report_send():
-    from services.report_excel import text_workbook
     if not session.get("logged_in") or not current_user_can_write() or not user_can_access_page("features_report"):
         return jsonify(ok=False), 403
     email, month = report_mail_parameters()
@@ -9073,8 +9153,7 @@ def features_report_send():
         period = report["month_display"]
         title = f"דוח ביצועים – {feature}" if feature else "דוח פיצ'רים שבוצעו"
         scope = f"הפיצ'ר {feature}" if feature else "כל הפיצ'רים"
-        content = text_workbook("פיצ'רים לאחר ביצוע", report["headers"], rows,
-                                (18, 34, 34, 18, 25, 22, 34, 22, 14))
+        content = completed_features_excel(report, rows)
         send_plain_email(
             email, f"Nimbus 360 | {title} – {period}",
             f"שלום,\n\nמצורף דוח עבור {scope} לחודש {period}.\nסך הביצועים בדוח הוא {len(rows)}.\n\nNimbus 360",

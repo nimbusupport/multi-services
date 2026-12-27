@@ -9,6 +9,54 @@ from services import nimbus_features, nimbus_forms, nimbus_recording_sync as stu
 
 
 class StudioExportTests(unittest.TestCase):
+    @patch("app.supabase_ticketing_enabled", return_value=True)
+    @patch("app.nimbus_order_inbox.enabled", return_value=True)
+    @patch("app._supabase_request")
+    def test_project_completion(self, db, *_):
+        order_id = "00000000-0000-4000-8000-000000000001"
+        number = "ORD-2026-50149"
+        path = "/nimbus-360-central/customer/" + number + "/project"
+
+        def complete(access="read_write", **data):
+            with application.app.test_request_context(path, method="PATCH", json=dict(order_id=order_id, **data)):
+                application.session.update(logged_in=True, access_level=access)
+                return application.app.make_response(application.app.dispatch_request())
+
+        self.assertEqual(complete("read_only", auto=True).status_code, 403)
+        for invalid in ["", "000", "5a", "5.2", None]:
+            self.assertEqual(complete(project_number=invalid).status_code, 400)
+        db.assert_not_called()
+        db.return_value.json.return_value = {"state": "manual"}
+        self.assertEqual(complete(auto=True).json["state"], "manual")
+        db.assert_called_once_with("POST", "rpc/nimbus_complete_project", json_body={
+            "p_id": order_id, "p_order": number, "p_project": None})
+        db.return_value.json.return_value = {"state": "saved", "project_number": "49743"}
+        card = {"order_id": order_id, "features": [{"recording_export_sku": "HOT-000484"}]}
+        with patch.object(application, "get_nimbus_customer_card", return_value=card), \
+                patch.object(application, "export_studio_order", return_value={"ok": True, "added": True}) as export:
+            result = complete(project_number="49743").json
+            self.assertEqual(result["project_number"], "49743")
+            self.assertTrue(result["studio"]["added"])
+            export.assert_called_once_with(number, "HOT-000484", card)
+            export.side_effect = RuntimeError()
+            result = complete(auto=True).json
+            self.assertTrue(result["ok"])
+            self.assertFalse(result["studio"]["ok"])
+
+    def test_restore_missing_studio_row_with_prior_metadata(self):
+        book, sheet = Mock(), Mock()
+        row = ["name", "", "", "49743", "50149"]
+        old = {studio.order_metadata_id("50149"), studio.branch_metadata_id("name")}
+        book.fetch_sheet_metadata.return_value = {"developerMetadata": [{"metadataId": x} for x in old]}
+        sheet.get.side_effect = [[], [row]]
+        self.assertEqual(studio.append_missing(book, sheet, [("name", row)], {}, restore=True), 1)
+        batch = book.batch_update.call_args.args[0]["requests"]
+        new = {r["createDeveloperMetadata"]["developerMetadata"]["metadataId"] for r in batch[:-1]}
+        self.assertEqual(len(new), 2)
+        self.assertTrue(new.isdisjoint(old))
+        self.assertEqual(studio.append_missing(book, sheet, [("name", row)], {}, restore=True), 0)
+        book.batch_update.assert_called_once()
+
     def test_568_is_exportable_on_new_and_previous_cards_only_with_project(self):
         item = nimbus_forms.normalize_card_item({"sku": "HOT-000568"})
         self.assertEqual(item["recording_export_sku"], "HOT-000568")
