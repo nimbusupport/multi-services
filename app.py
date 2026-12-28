@@ -6910,7 +6910,7 @@ def parse_report_date(value, preferred_order="mdy"):
     except ValueError:
         pass
 
-    raw = raw.split()[0]
+    raw = re.split(r"[,\s]", raw, maxsplit=1)[0]
     parts = re.split(r"[./-]", raw)
     if len(parts) != 3:
         return None

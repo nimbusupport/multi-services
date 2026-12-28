@@ -94,7 +94,7 @@ function installDailyStatusReport() {
 }
 
 function statusReportDay_(value, monthFirst) {
-  const text = value.trim().split(/[T\s]/)[0];
+  const text = value.trim().split(/[T,\s]/)[0];
   let year, month, day;
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
     [year, month, day] = text.split("-").map(Number);

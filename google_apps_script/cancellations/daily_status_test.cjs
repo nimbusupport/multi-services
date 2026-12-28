@@ -41,6 +41,7 @@ for (const [name] of vm.runInContext("STATUS_REPORT_SHEETS",ctx)) {
   const row = Array(15).fill("");
   Object.assign(row,{0:"=1+1",1:"00123",3:"00456",4:"789",5:"מנהל",6:"05/12/2026",
     7:"ממתין לאישור",8:"נשלחה הודעה",14:"12/06/2026"});
+  if (name.includes("אולפן")) row[6]="05.12.2026, 13:20";
   row[9]="הערת אולפן";
   row[10]="הערה מעמודה K";
   if (name==="SMS") { row[7]=""; row[15]="לא להצגה"; }

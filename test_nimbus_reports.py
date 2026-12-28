@@ -235,7 +235,7 @@ class NimbusReportTests(unittest.TestCase):
             base + ["31/12/2026", "בוצע", "", "", "הערה שנייה"],
             base + ["01/01/2027", "מבוטל"],
         ])
-        self.sheets[app.RECORDING_OPENING_SHEET_NAME].append(base + ["02/12/2026", "", "בבדיקה", "הערת אולפן"])
+        self.sheets[app.RECORDING_OPENING_SHEET_NAME].append(base + ["02.12.2026, 13:20", "", "בבדיקה", "הערת אולפן"])
         self.sheets[app.F2M_SHEET_NAME].append(base + ["03/12/2026", "", "04/12/2026"])
         client = app.app.test_client()
         with client.session_transaction() as session:
