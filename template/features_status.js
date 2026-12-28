@@ -243,6 +243,60 @@ const reportRows = document.getElementById("report-rows");
 const reportPrev = document.getElementById("report-prev");
 const reportNext = document.getElementById("report-next");
 const reportCount = document.getElementById("report-count");
+const mailForm = document.getElementById("status-mail");
+const mailButton = document.getElementById("status-send");
+const mailEmail = document.getElementById("status-email");
+const mailFeedback = document.getElementById("status-feedback");
+let sendingStatus = false;
+
+function syncStatusMail() {
+  if (!mailForm) return;
+  const monthly = currentPayload && !currentPayload.all_months;
+  mailForm.classList.toggle("hidden", !monthly);
+  mailButton.disabled = sendingStatus || !monthly || !!currentPayload.stale_since || !currentPayload.entries.length;
+  reportFeature.disabled = mailEmail.disabled = sendingStatus;
+  document.getElementById("report-filter-note").textContent = monthly
+    ? "קובץ ה־Excel כולל את כל העמודים לפי הפיצ'ר והמסננים שנבחרו. החיפוש בטבלה משפיע על התצוגה בלבד."
+    : "הסינון בטבלה משפיע על התצוגה בלבד.";
+}
+
+mailForm?.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (sendingStatus || mailButton.disabled || !currentPayload || currentPayload.all_months) return;
+  const report = currentPayload;
+  const params = {
+    email: mailEmail.value.trim(), month: report.month, feature: reportFeature.value,
+    status: report.status_filter, project_manager: activeProjectManagerValue(report),
+  };
+  sendingStatus = true;
+  syncStatusMail();
+  mailButton.setAttribute("aria-busy", "true");
+  mailFeedback.className = "";
+  mailFeedback.textContent = "שולח…";
+  try {
+    const response = await fetch("/features-status-send", {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(params),
+    });
+    const result = await response.json();
+    if (report !== currentPayload) return;
+    if (!response.ok || !result.ok) {
+      mailFeedback.className = "error";
+      mailFeedback.textContent = result.message || "שליחת הדוח נכשלה";
+    } else {
+      mailFeedback.textContent = "הדוח נשלח בהצלחה";
+    }
+  } catch {
+    if (report === currentPayload) {
+      mailFeedback.className = "error";
+      mailFeedback.textContent = "שליחת הדוח נכשלה";
+    }
+  } finally {
+    sendingStatus = false;
+    mailButton.removeAttribute("aria-busy");
+    syncStatusMail();
+  }
+});
+mailEmail?.addEventListener("input", () => { mailFeedback.textContent = ""; });
 const pageSize = 30;
 let filteredEntries = [];
 let reportPage = 0;
@@ -250,7 +304,7 @@ let reportPage = 0;
 function reportValues(entry) {
   return [entry.date_display, entry.service_label, entry.business_name, entry.customer_id,
     entry.order_id, entry.project_number, entry.project_manager || entry.project_manager_raw,
-    entry.status || "לא הוגדר", entry.sheet];
+    entry.status || "לא הוגדר", entry.notes];
 }
 
 function renderReportPage() {
@@ -300,11 +354,16 @@ function renderResults(payload) {
   reportFeature.value = "";
   const features = new Map(payload.entries.map(entry => [entry.service_key, entry.service_label]));
   for (const [key, label] of features) reportFeature.add(new Option(label, key));
+  if (mailFeedback) mailFeedback.textContent = "";
+  syncStatusMail();
   filterReport();
   results.classList.remove("hidden");
 }
 
-reportFeature.addEventListener("change", filterReport);
+reportFeature.addEventListener("change", () => {
+  if (mailFeedback) mailFeedback.textContent = "";
+  filterReport();
+});
 reportSearch.addEventListener("input", filterReport);
 reportPrev.addEventListener("click", () => { reportPage--; renderReportPage(); });
 reportNext.addEventListener("click", () => { reportPage++; renderReportPage(); });

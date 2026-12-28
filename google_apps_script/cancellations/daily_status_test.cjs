@@ -8,6 +8,7 @@ const ss = {getSheetByName: name => sheets.get(name)};
 const tab = {
   setName(){return this;}, setRightToLeft(){}, setFrozenRows(){}, autoResizeColumns(){},
   getRange(){return this;}, setNumberFormat(){return this;}, setValues(rows){data = rows;},
+  setColumnWidth(){}, setWrap(){},
   setBackground(){return this;}, setFontColor(){return this;}, setFontWeight(){}, createFilter(){}
 };
 const ctx = vm.createContext({
@@ -40,9 +41,11 @@ for (const [name] of vm.runInContext("STATUS_REPORT_SHEETS",ctx)) {
   const row = Array(15).fill("");
   Object.assign(row,{0:"=1+1",1:"00123",3:"00456",4:"789",5:"מנהל",6:"05/12/2026",
     7:"ממתין לאישור",8:"נשלחה הודעה",14:"12/06/2026"});
-  if (name==="SMS") row[7]="";
+  row[9]="הערת אולפן";
+  row[10]="הערה מעמודה K";
+  if (name==="SMS") { row[7]=""; row[15]="לא להצגה"; }
   const old = row.map((v,i)=>i===6 || i===14 ? "2026-11-30" : v);
-  sheets.set(name,{getLastRow:()=>3,getRange:()=>({getDisplayValues:()=>[row,old]})});
+  sheets.set(name,{getLastRow:()=>3,getRange:(r,c,n,width)=>({getDisplayValues:()=>[row,old].map(x=>x.slice(0,width))})});
 }
 ctx.installDailyStatusReport();
 ctx.installDailyStatusReport();
@@ -59,6 +62,8 @@ assert.equal(sent.length,1);
 assert.equal(sent[0].to,"ayelet.potash@gmail.com,hana.Ohana@hot.net.il");
 assert.equal(sent[0].attachments[0],"Nimbus-Feature-Status-2026-12-25.xlsx");
 assert.equal(data.length,7);
+assert.equal(data[0][8],"הערות");
+assert(data.slice(1).every(r=>r[8]===(r[1]==="הקלטת פתיח" ? "הערת אולפן" : "הערה מעמודה K")));
 assert.equal(data[1][0],"06/12/2026");
 assert(data.slice(1).every(r=>r.length===9 && r[2]==="'=1+1" && r[3]==="00123" && r[5]==="00456"));
 assert.equal(data.find(r=>r[1]==="SMS")[7],"לא הוגדר");

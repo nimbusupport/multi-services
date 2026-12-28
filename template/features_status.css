@@ -556,6 +556,31 @@ body.features-status-page {
   font-size: 24px;
 }
 
+#status-mail:not(.hidden) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+#status-email {
+  width: min(280px, 100%);
+  min-width: 0;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 10px 12px;
+  color: #f4faff;
+  background: #102a43;
+  border: 1px solid #54718c;
+  border-radius: 12px;
+}
+
+#status-send:disabled { opacity: .55; cursor: default; }
+#status-send[aria-busy] { cursor: wait; }
+#status-feedback { color: #86f5e3; font-weight: 700; }
+#status-feedback.error { color: #ffd0cb; }
+
 .report-filters,
 .report-pages {
   display: flex;
@@ -604,7 +629,12 @@ body.features-status-page {
 }
 
 .status-report td:nth-child(3) { font-weight: 700; }
-.status-report td:last-child { color: #496583; }
+.status-report td:nth-child(9) {
+  width: 240px;
+  max-width: 280px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .status-report td[colspan] { text-align: center; padding: 32px; }
 .status-report tbody tr:nth-child(even) { background: #edf4fc; }
 .report-scroll .status-report tbody tr:hover { background: #dcf4f5; }

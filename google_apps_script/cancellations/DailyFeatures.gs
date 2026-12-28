@@ -72,13 +72,13 @@ function dailyFeaturesReport() {
 
 // דוח סטטוס חודשי מכל הגיליונות, כולל שישי ושבת.
 const STATUS_REPORT_SHEETS = [
-  // שם גיליון, פיצ'ר, עמודת תאריך, עמודת סטטוס, חודש לפני יום
-  ["SMS", "SMS", 7, 8, false],
-  ["הקלטת פתיח - אולפן", "הקלטת פתיח", 7, 9, false],
-  ["שירות מענה - בוט", "שירות מענה - בוט", 7, 8, false],
-  ["שירות מענה - אנושי", "שירות מענה - אנושי", 15, 8, true],
-  ["m2f / f2m", "m2f / f2m", 7, 8, false],
-  ["איחסון הקלטות", "איחסון הקלטות", 7, 8, false]
+  // שם גיליון, פיצ'ר, עמודת תאריך, עמודת סטטוס, עמודת הערות, חודש לפני יום
+  ["SMS", "SMS", 7, 8, 11, false],
+  ["הקלטת פתיח - אולפן", "הקלטת פתיח", 7, 9, 10, false],
+  ["שירות מענה - בוט", "שירות מענה - בוט", 7, 8, 11, false],
+  ["שירות מענה - אנושי", "שירות מענה - אנושי", 15, 8, 11, true],
+  ["m2f / f2m", "m2f / f2m", 7, 8, 11, false],
+  ["איחסון הקלטות", "איחסון הקלטות", 7, 8, 11, false]
 ];
 
 function installDailyStatusReport() {
@@ -111,22 +111,22 @@ function statusReportDay_(value, monthFirst) {
 
 function statusReportRows_(ss, month) {
   const rows = [];
-  for (const [name, label, dateCol, statusCol, monthFirst] of STATUS_REPORT_SHEETS) {
+  for (const [name, label, dateCol, statusCol, notesCol, monthFirst] of STATUS_REPORT_SHEETS) {
     const sheet = ss.getSheetByName(name);
     if (!sheet) throw new Error("גיליון חסר: " + name);
     const count = sheet.getLastRow() - 1;
     if (count < 1) continue;
-    const values = sheet.getRange(2, 1, count, Math.max(dateCol, statusCol)).getDisplayValues();
+    const values = sheet.getRange(2, 1, count, Math.max(dateCol, statusCol, notesCol)).getDisplayValues();
     for (const row of values) {
       const day = statusReportDay_(row[dateCol - 1], monthFirst);
       if (day.slice(0, 7) !== month) continue;
       rows.push([day, label, row[0], row[1], row[4], row[3], row[5],
-        row[statusCol - 1].trim() || "לא הוגדר", name]);
+        row[statusCol - 1].trim() || "לא הוגדר", row[notesCol - 1].trim()]);
     }
   }
   rows.sort((a, b) => b[0].localeCompare(a[0]) || b[1].localeCompare(a[1], "he") || b[2].localeCompare(a[2], "he"));
   for (const row of rows) row[0] = row[0].split("-").reverse().join("/");
-  rows.unshift(["תאריך", "פיצ'ר", "שם לקוח", "ח.פ לקוח", "מס' הזמנה", "מס' פרויקט", "מנהל פרויקט", "סטטוס", "מקור"]);
+  rows.unshift(["תאריך", "פיצ'ר", "שם לקוח", "ח.פ לקוח", "מס' הזמנה", "מס' פרויקט", "מנהל פרויקט", "סטטוס", "הערות"]);
   return rows;
 }
 
@@ -140,7 +140,9 @@ function statusReportExcel_(rows, day) {
     range.setNumberFormat("@").setValues(rows.map(row => row.map(v => v.startsWith("=") ? "'" + v : v)));
     tab.getRange(1, 1, 1, rows[0].length).setBackground("#112b48").setFontColor("#ffffff").setFontWeight("bold");
     if (rows.length > 1) range.createFilter();
-    tab.autoResizeColumns(1, rows[0].length);
+    tab.autoResizeColumns(1, rows[0].length - 1);
+    tab.setColumnWidth(9, 350);
+    tab.getRange(1, 9, rows.length, 1).setWrap(true);
     SpreadsheetApp.flush();
     const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     const url = "https://www.googleapis.com/drive/v3/files/" + file.getId() + "/export?mimeType=" + encodeURIComponent(mime);

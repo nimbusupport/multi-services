@@ -178,6 +178,7 @@ FEATURE_STATUS_SERVICES = [
         "order_col": 5,
         "project_manager_col": 6,
         "status_col": 8,  # H
+        "notes_col": 11,  # K
         "date_col": 7,  # G - תאריך הזמנה
         "date_order": "dmy",
     },
@@ -190,6 +191,7 @@ FEATURE_STATUS_SERVICES = [
         "order_col": 5,
         "project_manager_col": 6,
         "status_col": 9,  # I
+        "notes_col": 10,  # J
         "date_col": 7,  # G - תאריך הזמנה
         "date_order": "dmy",
     },
@@ -202,6 +204,7 @@ FEATURE_STATUS_SERVICES = [
         "order_col": 5,
         "project_manager_col": 6,
         "status_col": 8,  # H
+        "notes_col": 11,  # K
         "date_col": 7,  # G - תאריך הזמנה
         "date_order": "dmy",
     },
@@ -214,6 +217,7 @@ FEATURE_STATUS_SERVICES = [
         "order_col": 5,
         "project_manager_col": 6,
         "status_col": 8,  # H
+        "notes_col": 11,  # K
         "date_col": 15,  # O - תאריך שינוי סטטוס
         "date_order": "mdy",
     },
@@ -226,6 +230,7 @@ FEATURE_STATUS_SERVICES = [
         "order_col": 5,
         "project_manager_col": 6,
         "status_col": 8,  # H
+        "notes_col": 11,  # K
         "date_col": 7,  # G - תאריך הזמנה
         "date_order": "dmy",
         "completed_date_col": 9,  # I - תאריך ביצוע
@@ -239,6 +244,7 @@ FEATURE_STATUS_SERVICES = [
         "order_col": 5,
         "project_manager_col": 6,
         "status_col": 8,  # H
+        "notes_col": 11,  # K
         "date_col": 7,  # G - תאריך הזמנה
         "date_order": "dmy",
     },
@@ -7542,7 +7548,7 @@ def feature_status_sheet_rows(rows, config, *, exact_status=False):
         yield dict(row=index, sheet=config["sheet"], business_name=cell("business_col"),
                    customer_id=cell("customer_col"), order_id=cell("order_col"),
                    project_number=row[3].strip() if len(row) > 3 else "",  # HOT project, column D
-                   project_manager=cell("project_manager_col"),
+                   project_manager=cell("project_manager_col"), notes=cell("notes_col"),
                    status=(cell("status_col") or "לא הוגדר") if exact_status else
                           normalize_legacy_hebrew_text(resolve_feature_status_value(row, config)),
                    date=parse_report_date(cell("date_col"), config["date_order"]))
@@ -7591,7 +7597,7 @@ def merged_feature_status_sources(read_sheet, query_text, project_manager_filter
     return sources, available_project_managers
 
 
-def build_feature_status_dashboard(month_value="", query_text="", query_type="all", status_filter="", project_manager_filter="", *, sheet_month=False):
+def build_feature_status_dashboard(month_value="", query_text="", query_type="all", status_filter="", project_manager_filter="", *, sheet_month=False, include_notes=False):
     selected_month = feature_status_selected_month(month_value)
     all_months = bool(str(query_text or "").strip()) and query_type in {"all", "customer_id", "order_id"}
     stale_since = ""
@@ -7646,6 +7652,7 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
                 "customer_id": customer_id,
                 "order_id": order_id,
                 "project_number": source.get("project_number", ""),
+                "notes": source.get("notes", "") if include_notes else "",
                 "project_manager": canonical_project_manager or project_manager,
                 "project_manager_raw": project_manager,
                 "status": status_value if sheet_month else display_status,
@@ -7754,6 +7761,7 @@ def build_feature_status_export_rows(entries):
             entry.get("customer_id") or "-",
             entry.get("project_manager") or entry.get("project_manager_raw") or "-",
             entry.get("date_display") or entry.get("date") or "-",
+            entry.get("notes") or "",
         ])
     return rows
 
@@ -9433,7 +9441,49 @@ def features_status_page():
     return render_template(
         "features_status.html",
         current_user=session.get("username", ""),
+        can_send=session.get("logged_in") and current_user_can_write() and user_can_access_page("features_status"),
     )
+
+
+@app.post("/features-status-send")
+def features_status_send():
+    from services.report_excel import text_workbook
+    if not session.get("logged_in") or not current_user_can_write() or not user_can_access_page("features_status"):
+        return jsonify(ok=False), 403
+    email, month = report_mail_parameters()
+    if not email or not month or month.startswith("0000"):
+        return jsonify(ok=False), 400
+    data = request.get_json()
+    feature = data.get("feature", "")
+    status = data.get("status", "")
+    manager = data.get("project_manager", "")
+    if not all(isinstance(value, str) for value in (feature, status, manager)):
+        return jsonify(ok=False), 400
+    try:
+        report = build_feature_status_dashboard(month, status_filter=status,
+                                                project_manager_filter=manager, sheet_month=True, include_notes=True)
+        if report["stale_since"]:
+            return jsonify(ok=False, message="הנתונים לא עדכניים. יש לרענן את הדוח ולנסות שוב בעוד דקה."), 503
+        fields = ("date_display", "service_label", "business_name", "customer_id", "order_id",
+                  "project_number", "project_manager", "status", "notes")
+        rows = [[entry[key] for key in fields] for entry in report["entries"]
+                if not feature or entry["service_key"] == feature]
+        if not rows:
+            return jsonify(ok=False, message="אין נתונים לשליחה בסינון שנבחר."), 400
+        headers = ["תאריך", "פיצ'ר", "שם לקוח", "ח.פ לקוח", "מס' הזמנה", "מס' פרויקט", "מנהל פרויקט", "סטטוס", "הערות"]
+        content = text_workbook("סטטוס פיצ'רים", headers, rows, (16, 28, 34, 18, 25, 20, 26, 28, 48), wrap_column=9)
+        period = report["month_display"]
+        title = "דוח סטטוס פיצ'רים" + (f" – {rows[0][1]}" if feature else "")
+        send_plain_email(
+            email, f"Nimbus 360 | {title} – {period}",
+            f"שלום,\n\nמצורף {title} לחודש {period}.\nמספר הרשומות בדוח: {len(rows)}\n\nNimbus 360",
+            attachments=[dict(filename=f"Nimbus-Feature-Status-{month}.xlsx", content=content,
+                              maintype="application", subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet")],
+        )
+    except Exception as exc:
+        app.logger.warning("Feature status email failed (%s)", type(exc).__name__)
+        return jsonify(ok=False), 502
+    return jsonify(ok=True)
 
 
 @app.route("/features-status-data")
@@ -9448,6 +9498,7 @@ def features_status_data():
             status_filter=request.args.get("status", ""),
             project_manager_filter=request.args.get("project_manager", ""),
             sheet_month=request.args.get("source") == "sheets",
+            include_notes=bool(session.get("logged_in")),
         )
     except ValueError as exc:
         return api_error(exc, 400, "invalid_features_status_query")
@@ -9470,6 +9521,7 @@ def features_status_export():
             status_filter=request.args.get("status", ""),
             project_manager_filter=request.args.get("project_manager", ""),
             sheet_month=request.args.get("source") == "sheets",
+            include_notes=bool(session.get("logged_in")),
         )
     except ValueError as exc:
         return api_error(exc, 400, "invalid_features_status_query")
@@ -9477,7 +9529,11 @@ def features_status_export():
         return api_error(exc, 500, "google_auth_or_sheet_error")
 
     rows = build_feature_status_export_rows(payload.get("entries") or [])
-    headers = ["שירות", "שם עסק", "סטטוס", "מספר הזמנה", "ח.פ", "מנהל פרויקט", "תאריך"]
+    if export_format == "csv":
+        for row in rows:
+            if row[-1].lstrip().startswith(("=", "+", "-", "@")):
+                row[-1] = "'" + row[-1]
+    headers = ["שירות", "שם עסק", "סטטוס", "מספר הזמנה", "ח.פ", "מנהל פרויקט", "תאריך", "הערות"]
     query_type_label = {
         "all": "כללי",
         "customer_id": "ח.פ",
@@ -9500,7 +9556,7 @@ def features_status_export():
             download_name=f"features-status-{payload['month']}.csv",
         )
 
-    pdf_rows = rows or [["-", "לא נמצאו תוצאות לייצוא", "-", "-", "-", "-", "-"]]
+    pdf_rows = rows or [["-", "לא נמצאו תוצאות לייצוא", "-", "-", "-", "-", "-", ""]]
     pdf_buffer = build_pdf_buffer(
         title="דו\"ח סטטוס פיצ'רים",
         metadata_rows=[
@@ -9512,7 +9568,9 @@ def features_status_export():
         ],
         headers=headers,
         rows=pdf_rows,
-        rtl_columns={0, 1, 2, 5},
+        rtl_columns={0, 1, 2, 5, 7},
+        pagesize=A4[::-1],
+        column_widths=[width * mm for width in (29, 35, 29, 32, 27, 31, 28, 56)],
         emphasis_columns={2},
         emphasis_meta_labels={"חודש", "מנהל פרויקט", "סטטוס", "תוצאות"},
     )

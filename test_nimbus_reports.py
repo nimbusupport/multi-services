@@ -177,14 +177,65 @@ class NimbusReportTests(unittest.TestCase):
         self.assertEqual(len(ids["entries"]), 2)
         self.assertFalse(app.build_feature_status_dashboard("2026-12", "עסק", "customer_id")["entries"])
 
+    @patch("app.register_service_activity")
+    @patch("app.send_plain_email")
+    def test_monthly_status_mail(self, send, activity):
+        from io import BytesIO
+        from openpyxl import load_workbook
+
+        client = app.app.test_client()
+        path = "/features-status-send"
+        data = dict(email="test@example.com", month="2026-12")
+        self.assertEqual(client.post(path, json=data).status_code, 403)
+        with client.session_transaction() as session:
+            session.update(logged_in=True, username="manager@example.com", role="user",
+                           allowed_pages=["features_status"], access_level="read_write")
+        self.assertIn('id="status-mail"', client.get("/features-status").get_data(as_text=True))
+        base = ["עסק", "00123", "", "00456", "905", "דנה כהן", "01/12/2026"]
+        self.sheets[app.SHEET_NAME].extend([base + ["ממתין לאישור", "", "", "לתאם עם הלקוח"]] * 31 + [base + ["בוצע"]])
+        self.sheets[app.SHEET_NAME].append(base[:5] + ["מעין כהן", base[6], "ממתין"])
+        self.sheets[app.BOT_SHEET_NAME].append(base + ["ממתין"])
+        for invalid in [dict(email="a,b@example.com"), dict(month=""), dict(month="2026-13"),
+                        dict(feature="unknown"), dict(status=[]), dict(month="2027-01")]:
+            self.assertEqual(client.post(path, json={**data, **invalid}).status_code, 400)
+        send.assert_not_called()
+        filtered = dict(data, feature="sms", status="ממתין", project_manager="דנה כהן")
+        self.assertTrue(client.post(path, json=filtered).json["ok"])
+        self.assertEqual(send.call_args.args[0], data["email"])
+        file, = send.call_args.kwargs["attachments"]
+        sheet = load_workbook(BytesIO(file["content"])).active
+        self.assertEqual(sheet.max_row, 32)
+        self.assertEqual(list(sheet.values)[1], ("01/12/2026", "SMS", "עסק", "00123", "905",
+                                                "00456", "דנה כהן", "ממתין לאישור", "לתאם עם הלקוח"))
+        self.assertEqual(sheet["I1"].value, "הערות")
+        self.assertTrue(sheet["I2"].alignment.wrap_text)
+        self.assertTrue(client.post(path, json=data).json["ok"])
+        full = load_workbook(BytesIO(send.call_args.kwargs["attachments"][0]["content"])).active
+        self.assertEqual(full.max_row, 35)
+        self.batch.assert_called_once()
+        send.side_effect = RuntimeError()
+        self.assertEqual(client.post(path, json=data).status_code, 502)
+        send.reset_mock()
+        app.FEATURE_STATUS_CACHE["features"]["expires"] = 0
+        self.batch.side_effect = RuntimeError("Quota exceeded")
+        self.assertEqual(client.post(path, json=data).status_code, 503)
+        with client.session_transaction() as session:
+            session["access_level"] = "read_only"
+        self.assertNotIn('id="status-mail"', client.get("/features-status").get_data(as_text=True))
+        self.assertEqual(client.post(path, json=data).status_code, 403)
+        with client.session_transaction() as session:
+            session.update(allowed_pages=["features_report"], access_level="read_write")
+        self.assertEqual(client.post(path, json=data).status_code, 403)
+        send.assert_not_called()
+
     def test_monthly_sheet_view_keeps_each_feature_status(self):
         base = ["עסק", "1234567", "", "00456", "905", "דנה כהן"]
         self.sheets[app.SHEET_NAME].extend([
-            base + ["01/12/2026", "ממתין לאישור"],
-            base + ["31/12/2026", "בוצע"],
+            base + ["01/12/2026", "ממתין לאישור", "", "", "הערה ראשונה", "", "", "", "", "לא להצגה"],
+            base + ["31/12/2026", "בוצע", "", "", "הערה שנייה"],
             base + ["01/01/2027", "מבוטל"],
         ])
-        self.sheets[app.RECORDING_OPENING_SHEET_NAME].append(base + ["02/12/2026", "", "בבדיקה"])
+        self.sheets[app.RECORDING_OPENING_SHEET_NAME].append(base + ["02/12/2026", "", "בבדיקה", "הערת אולפן"])
         self.sheets[app.F2M_SHEET_NAME].append(base + ["03/12/2026", "", "04/12/2026"])
         client = app.app.test_client()
         with client.session_transaction() as session:
@@ -193,6 +244,8 @@ class NimbusReportTests(unittest.TestCase):
         data = client.get("/features-status-data", query_string=params).get_json()
         self.assertEqual(data["summary"]["total_entries"], 4)
         self.assertEqual(data["visible_entry_count"], 4)
+        self.assertEqual([row["notes"] for row in data["entries"]],
+                         ["הערה שנייה", "", "הערת אולפן", "הערה ראשונה"])
         self.assertEqual({item["project_number"] for item in data["entries"]}, {"00456"})
         self.assertEqual([item["status"] for item in data["entries"]],
                          ["בוצע", "לא הוגדר", "בבדיקה", "ממתין לאישור"])
@@ -203,9 +256,11 @@ class NimbusReportTests(unittest.TestCase):
         self.assertEqual([item["status"] for item in result["entries"]], ["ממתין לאישור"])
         csv = client.get("/features-status-export", query_string=dict(params, format="csv"))
         self.assertIn("ממתין לאישור", csv.get_data(as_text=True))
+        self.assertIn("הערה ראשונה", csv.get_data(as_text=True))
+        self.assertNotIn("לא להצגה", csv.get_data(as_text=True))
         self.batch.assert_called_once()
         self.assertEqual(len(self.batch.call_args.args[1]), 6)
-        self.assertIn("'SMS'!A:H", self.batch.call_args.args[1])
+        self.assertIn("'SMS'!A:K", self.batch.call_args.args[1])
         self.assertIn(f"'{app.HUMAN_SERVICE_SHEET_NAME}'!A:O", self.batch.call_args.args[1])
         self.book.worksheet.assert_not_called()
 

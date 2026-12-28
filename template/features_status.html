@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap">
   <link rel="stylesheet" href="/home.css">
-  <link rel="stylesheet" href="/features_status.css?v=20261228-3">
+  <link rel="stylesheet" href="/features_status.css?v=20261228-6">
 </head>
 <body class="dashboard-page features-status-page">
   {% set active_nav = "report" %}
@@ -166,6 +166,14 @@
       </div>
       <p id="results-export-hint" class="results-export-hint">אפשרות ההורדה זמינה אחרי סינון לפי מנהל פרויקט.</p>
       <div id="feature-status-results" class="hidden">
+        {% if can_send %}
+        <form id="status-mail" class="hidden">
+          <label for="status-email">שליחת הדוח החודשי במייל</label>
+          <input id="status-email" type="email" dir="ltr" placeholder="name@example.com" maxlength="254" required>
+          <button id="status-send" class="toolbar-btn" type="submit" disabled><i class="fa-solid fa-paper-plane"></i> שלח</button>
+          <span id="status-feedback" role="status"></span>
+        </form>
+        {% endif %}
         <div class="report-filters">
           <label class="toolbar-field">פיצ'ר
             <select id="report-feature"><option value="">כל הפיצ'רים</option></select>
@@ -173,7 +181,7 @@
           <label class="toolbar-field">חיפוש בטבלה
             <input id="report-search" type="search" placeholder="לקוח, ח.פ, הזמנה, מס' פרויקט או סטטוס">
           </label>
-          <small>הסינון בטבלה משפיע על התצוגה בלבד.</small>
+          <small id="report-filter-note">הסינון בטבלה משפיע על התצוגה בלבד.</small>
         </div>
         <div class="report-scroll" tabindex="0" role="region" aria-label="רשימת פיצ'רים">
           <table class="status-report" aria-label="סטטוס לפי פיצ'ר">
@@ -187,7 +195,7 @@
                 <th scope="col">מס' פרויקט</th>
                 <th scope="col">מנהל פרויקט</th>
                 <th scope="col">סטטוס</th>
-                <th scope="col">מקור</th>
+                <th scope="col">הערות</th>
               </tr>
             </thead>
             <tbody id="report-rows"></tbody>
@@ -202,6 +210,6 @@
     </section>
   </main>
 
-  <script src="/features_status.js?v=20261228-4"></script>
+  <script src="/features_status.js?v=20261228-6"></script>
 </body>
 </html>
