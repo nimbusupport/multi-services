@@ -1,5 +1,6 @@
 """Read-only view of the cancellation ledger. One nonempty row is one cancellation."""
 import re
+from calendar import monthrange
 from collections import defaultdict
 from datetime import datetime, timedelta
 
@@ -7,7 +8,7 @@ from gspread.exceptions import WorksheetNotFound
 
 from services.report_excel import text_workbook
 from services.nimbus_sms_sheet import AGENTS, AGENT_HEADERS, CANCEL
-from services.nimbus_recording_sync import order_key
+from services.nimbus_recording_sync import ISRAEL, order_key
 
 
 AGENT_ALIASES = {
@@ -102,7 +103,24 @@ def load_report(book):
     return build_report(values, dates, agents)
 
 
+def cancellation_today():
+    return datetime.now(ISRAEL).date()
+
+
 def report_excel(report, month):
-    rows = (r["cells"] for r in report["rows"] if r["date"].startswith(month))
+    today = cancellation_today()
+    year, index = divmod(today.year * 12 + today.month - 1 - 3, 12)
+    first = today.replace(year=year, month=index + 1, day=min(today.day, monthrange(year, index + 1)[1]))
+    rows = []
+    for item in report["rows"]:
+        if not item["date"] or not item["date"].startswith(month):
+            continue
+        day = datetime.fromisoformat(item["date"]).date()
+        if first <= day <= today:
+            cells = item["cells"].copy()
+            cells[7] = day.strftime(r"%d\%m\%Y")
+            rows.append(cells)
+    if not rows:
+        return None
     return text_workbook(CANCEL, report["headers"], rows,
                          (32, 16, 20, 24, 20, 25, 34, 22, 18, 24, 24, 50, 16, 35), wrap_column=12)

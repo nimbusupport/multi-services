@@ -90,6 +90,7 @@ const cancel={
   getLastRow:()=>cancelRows.length,getMaxRows:()=>100,
   getDataRange:()=>({getDisplayValues:()=>cancelRows}),
   getRange:(i,col,len,width)=>({
+    getValues:()=>cancelRows.slice(i-1,i-1+len).map(r=>r.slice(col-1,col-1+width)),
     getDisplayValues:()=>cancelRows.slice(i-1,i-1+len).map(r=>r.slice(0,width).map(String)),
     setNumberFormat(){},setValues:([r])=>cancelRows.push(r)
   })
@@ -118,13 +119,25 @@ ctx.SpreadsheetApp.getActiveSpreadsheet=()=>({getSheetByName:name=>{
 }});
 ctx.nimbusWeeklyReport();
 assert.equal(sent.length,0);
+assert.equal(ctx.weeklyCancellationStart_("2027-05-31"),"2027-02-28");
+assert.equal(ctx.weeklyCancellationStart_("2024-05-31"),"2024-02-29");
+assert.equal(ctx.weeklyCancellationStart_("2027-01-01"),"2026-10-01");
+cancelRows[1][7]="12/11/2026 2:11:47";
+for (const date of ["19/09/2026 23:59", "20/09/2026", "20/12/2026 23:59", "21/12/2026", "", "31/11/2026"]) {
+  const sample=cancelRows[1].slice();
+  sample[7]=date;
+  cancelRows.push(sample);
+}
 hour="07";
 ctx.nimbusWeeklyReport();
 ctx.nimbusWeeklyReport();
 assert.equal(sent.length,1);
-assert.equal(sent[0].to,"Ayelet.Potash@hot.net.il");
+assert.equal(sent[0].to,"Soli.Falach@hot.net.il,Anna.Rodimkin@hot.net.il,Sarit.Zuaretz@hot.net.il,Vlada.Ananyev@hot.net.il,Sivan.Michaeli@hot.net.il,Ayelet.Potash@hot.net.il");
 assert(sent[0].attachments[0].endsWith(".xlsx"));
-assert.equal(calls[0].length,2);
+assert.equal(calls[0].length,4);
+assert.deepEqual(Array.from(calls[0].slice(1),r=>r[7]),["12\\11\\2026","20\\09\\2026","20\\12\\2026"]);
+assert.equal(cancelRows[1][7],"12/11/2026 2:11:47");
+cancelRows.splice(2);
 assert.equal(calls[0][1][13],"שם בדיקה");
 day="2026-12-21";
 ctx.nimbusWeeklyReport();

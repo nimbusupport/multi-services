@@ -35,6 +35,7 @@ const ctx = vm.createContext({
     setName:name=>name
   })})}
 });
+vm.runInContext(fs.readFileSync(__dirname+"/Code.gs","utf8"),ctx);
 vm.runInContext(fs.readFileSync(__dirname+"/DailyFeatures.gs","utf8"),ctx);
 assert.throws(()=>ctx.installDailyStatusReport(),/גיליון חסר/);
 for (const [name] of vm.runInContext("STATUS_REPORT_SHEETS",ctx)) {
@@ -48,7 +49,10 @@ for (const [name] of vm.runInContext("STATUS_REPORT_SHEETS",ctx)) {
   row[site]="00057";
   row[9]="הערת אולפן";
   row[10]="הערה מעמודה K";
-  if (name==="SMS") { row[7]=""; row[15]="לא להצגה"; }
+  const agent = name.includes("אולפן") ? 10 : name==="SMS" || name.includes("אנושי") ? 11 : 12;
+  header[agent] = name==="SMS" || agent===10 ? 'מת"ל' : "מייל מתל";
+  row[agent] = agent===10 || name==="SMS" ? "שם בדיקה" : "agent@example.com";
+  if (name==="SMS") { header[12]="מייל מתל"; row[12]="other@example.com"; row[7]=""; row[15]="לא להצגה"; }
   const old = row.map((v,i)=>i===6 || i===14 ? "2026-11-30" : v);
   sheets.set(name,{getLastRow:()=>3,getLastColumn:()=>18,getRange:(r,c,n,width)=>({getDisplayValues:()=>[header,row,old].map(x=>x.slice(0,width))})});
 }
@@ -67,13 +71,15 @@ assert.equal(sent.length,1);
 assert.equal(sent[0].to,"ayelet.potash@gmail.com,hana.Ohana@hot.net.il");
 assert.equal(sent[0].attachments[0],"Nimbus-Feature-Status-2026-12-25.xlsx");
 assert.equal(data.length,7);
-assert.equal(data[0][9],"הערות");
-assert(data.slice(1).every(r=>r[9]===(r[1]==="הקלטת פתיח" ? "הערת אולפן" : "הערה מעמודה K")));
+assert.equal(data[0][8],'מת"ל');
+assert(data.slice(1).every(r=>r[8]===(["הקלטת פתיח","SMS"].includes(r[1]) ? "שם בדיקה" : "agent@example.com")));
+assert.equal(data[0][10],"הערות");
+assert(data.slice(1).every(r=>r[10]===(r[1]==="הקלטת פתיח" ? "הערת אולפן" : "הערה מעמודה K")));
 assert.equal(data[1][0],"06/12/2026");
-assert(data.slice(1).every(r=>r.length===10 && r[6]==="00057" && r[2]==="'=1+1" && r[3]==="00123" && r[5]==="00456"));
-assert.equal(data.find(r=>r[1]==="SMS")[8],"לא הוגדר");
-assert.equal(data.find(r=>r[1]==="הקלטת פתיח")[8],"נשלחה הודעה");
-assert.equal(data[1][8],"ממתין לאישור");
+assert(data.slice(1).every(r=>r.length===11 && r[6]==="00057" && r[2]==="'=1+1" && r[3]==="00123" && r[5]==="00456"));
+assert.equal(data.find(r=>r[1]==="SMS")[9],"לא הוגדר");
+assert.equal(data.find(r=>r[1]==="הקלטת פתיח")[9],"נשלחה הודעה");
+assert.equal(data[1][9],"ממתין לאישור");
 clock="2026-12-26 18";
 properties.set("dailyStatusRetryAt","0");
 ctx.dailyStatusReport();

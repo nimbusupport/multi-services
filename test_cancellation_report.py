@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from datetime import datetime
+from datetime import date, datetime
 
 import app
 from services.cancellation_report import build_report, AGENT_HEADERS
@@ -8,6 +8,9 @@ from services.cancellation_report import build_report, AGENT_HEADERS
 
 class ReportTests(unittest.TestCase):
     def setUp(self):
+        clock = patch("services.cancellation_report.cancellation_today", return_value=date(2026, 2, 1))
+        self.today = clock.start()
+        self.addCleanup(clock.stop)
         self.client = app.app.test_client()
         self.login(["feature_cancellations"])
 
@@ -24,12 +27,28 @@ class ReportTests(unittest.TestCase):
         headers[3], headers[5], headers[7], headers[13] = "מס הזמנה נימבוס", "מקור גיליון", "תאריך ביטול", 'מת"ל'
         aliases = [" NIR.Cohen@hot.net.il ", "nir.cohen@hot.net.i", "כהן, ניר", "ניר כהן",
                    "Avi.Josef@hot.net.il", "other@example.com", ""]
-        rows = [["לקוח", "", "9", "123", "", "SMS"] + [""] * 7 + [name] for name in aliases]
+        rows = [["לקוח", "", "9", "123", "", "SMS"] + ["", "01/02/2026"] + [""] * 5 + [name] for name in aliases]
         report = build_report([headers, *rows], [], [AGENT_HEADERS, ["123", "9", "Ariel.Vashdi@hot.net.il"]])
         expected = ["ניר כהן"] * 4 + ["אבי יוסף", "אריאל ושדי", "אריאל ושדי"]
         self.assertEqual([r["cells"][13] for r in report["rows"]], expected)
         sheet = load_workbook(BytesIO(report_excel(report, ""))).active
         self.assertEqual([c.value for c in sheet["N"][1:]], expected)
+
+    def test_rolling_export_clips_month_and_preserves_history(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from services.cancellation_report import report_excel
+
+        self.today.return_value = date(2028, 5, 31)
+        headers = [""] * 14
+        headers[3], headers[5], headers[7], headers[13] = "מס הזמנה נימבוס", "מקור גיליון", "תאריך ביטול", 'מת"ל'
+        dates = ["28/02/2028 23:59", "29/02/2028 2:11:47", "31/05/2028 23:59", "01/06/2028", "", "bad"]
+        report = build_report([headers] + [["לקוח"] + [""] * 6 + [v] for v in dates], [], [])
+        for month, expected in [("", [r"31\05\2028", r"29\02\2028"]), ("2028-02", [r"29\02\2028"])]:
+            sheet = load_workbook(BytesIO(report_excel(report, month))).active
+            self.assertEqual([c.value for c in sheet["H"][1:]], expected)
+        self.assertEqual(len(report["rows"]), 6)
+        self.assertEqual(report["rows"][2]["cells"][7], "29/02/2028 02:11")
 
     def test_sheet_rows_and_agent_resolution(self):
         headers = [""] * 14
@@ -67,6 +86,11 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(self.client.post(path, json=data).status_code, 403)
         send.assert_not_called()
         self.login(["feature_cancellations"])
+        for old in ("2025-10", "2026-03"):
+            response = self.client.post(path, json={**data, "month": old})
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("שלושת החודשים", response.json["message"])
+        send.assert_not_called()
         for month, count in [("2026-01", 1), ("", 2)]:
             response = self.client.post(path, json={**data, "month":month})
             self.assertTrue(response.json["ok"])
@@ -74,6 +98,7 @@ class ReportTests(unittest.TestCase):
             attachment = send.call_args.kwargs["attachments"][0]
             sheet = load_workbook(BytesIO(attachment["content"])).active
             self.assertEqual(sheet.max_row, count+1)
+            self.assertEqual(sheet.cell(count+1, 8).value, r"12\01\2026")
             self.assertEqual(sheet["L1"].value, "הערות")
             self.assertEqual(sheet["L2"].data_type, "s")
             self.assertEqual(sheet["L2"].value, "=note")

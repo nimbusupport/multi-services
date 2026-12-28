@@ -1082,7 +1082,10 @@ function escapeHtml_(value) {
 // Nimbus 360 • SMS וביטולים. התקנה פעם אחת מתוך הגיליון.
 const SMS_SHEET_NAME = "SMS";
 const NIMBUS_ZONE = "Asia/Jerusalem";
-const NIMBUS_WEEKLY_TO = "Ayelet.Potash@hot.net.il";
+const NIMBUS_WEEKLY_TO = [
+  "Soli.Falach@hot.net.il", "Anna.Rodimkin@hot.net.il", "Sarit.Zuaretz@hot.net.il",
+  "Vlada.Ananyev@hot.net.il", "Sivan.Michaeli@hot.net.il", "Ayelet.Potash@hot.net.il"
+].join(",");
 const NIMBUS_NO_TEXT = "לא הועבר נוסח";
 const SMS_TIMEOUT_NOTE = "לא היגיע נוסח משך 14 יום";
 
@@ -1235,6 +1238,41 @@ function sweepSms_(preview) {
   } finally { lock.releaseLock(); }
 }
 
+function weeklyCancellationStart_(day) {
+  const [year, month, date] = day.split("-").map(Number);
+  const last = new Date(Date.UTC(year, month - 3, 0));
+  // Clamp to the last day when the target month is shorter.
+  last.setUTCDate(Math.min(date, last.getUTCDate()));
+  return last.toISOString().slice(0, 10);
+}
+
+function weeklyCancellationRows_(sheet, day) {
+  const first = weeklyCancellationStart_(day);
+  const count = sheet.getLastRow();
+  const rows = sheet.getRange(1, 1, count, CANCEL_HEADERS.length).getDisplayValues();
+  if (!arraysEqual_(rows[0].map(x => x.trim()), CANCEL_HEADERS)) throw new Error("כותרות ביטולים השתנו");
+  const data = [rows[0]];
+  if (count === 1) return data;
+  const dates = sheet.getRange(2, 8, count - 1, 1).getValues();
+  dates.forEach(([value], i) => {
+    // Read the underlying date, independent of the sheet's display locale.
+    let date;
+    if (value instanceof Date && isFinite(value.getTime())) {
+      date = Utilities.formatDate(value, NIMBUS_ZONE, "yyyy-MM-dd");
+    } else {
+      const stamp = smsTimestamp_(value);
+      if (stamp === null) return;
+      date = new Date(stamp).toISOString().slice(0, 10);
+    }
+    if (date < first || date > day) return;
+    const row = rows[i + 1];
+    row[7] = date.split("-").reverse().join("\\");
+    row[13] = cleanAgent_(row[13]);
+    data.push(row);
+  });
+  return data;
+}
+
 function nimbusWeeklyReport() {
   const now = new Date();
   const day = Utilities.formatDate(now,NIMBUS_ZONE,"yyyy-MM-dd");
@@ -1247,10 +1285,7 @@ function nimbusWeeklyReport() {
     if (props.getProperty("nimbusWeeklySent")===day) return;
     const sheet=SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CANCEL_SHEET_NAME);
     if (!sheet) throw new Error("גיליון ביטולים חסר");
-    const data=sheet.getRange(1,1,sheet.getLastRow(),CANCEL_HEADERS.length).getDisplayValues()
-      .filter((row,index)=>index===0 || row.some(value=>value.trim()!==""));
-    if (!arraysEqual_(data[0].map(x=>x.trim()),CANCEL_HEADERS)) throw new Error("כותרות ביטולים השתנו");
-    for (const row of data.slice(1)) row[13] = cleanAgent_(row[13]);
+    const data = weeklyCancellationRows_(sheet, day);
     const file=SpreadsheetApp.create("Nimbus cancellations "+day);
     try {
       const tab=file.getSheets()[0].setName(CANCEL_SHEET_NAME);
@@ -1267,7 +1302,7 @@ function nimbusWeeklyReport() {
       const response=UrlFetchApp.fetch(url,{headers:{Authorization:"Bearer "+ScriptApp.getOAuthToken()}});
       const attachment=response.getBlob().setName("Nimbus-Cancellations-"+day+".xlsx");
       MailApp.sendEmail({to:NIMBUS_WEEKLY_TO, subject:"Nimbus 360 | דוח ביטולים שבועי "+day,
-        body:"שלום איילת,\n\nמצורפת רשימת הביטולים המלאה נכון ליום "+day+".\n\nNimbus 360",
+        body:"שלום לכולן,\n\nמצורף דוח הביטולים לשלושת החודשים האחרונים, נכון ליום "+day.split("-").reverse().join("\\")+".\n\nNimbus 360",
         attachments:[attachment]});
       props.setProperty("nimbusWeeklySent",day);
     } finally { DriveApp.getFileById(file.getId()).setTrashed(true); }

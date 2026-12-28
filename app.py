@@ -7539,14 +7539,20 @@ def feature_status_snapshot(*, allocations=False):
 
 
 def feature_status_sheet_rows(rows, config, *, exact_status=False):
+    from services.cancellation_report import clean_agent
+
     headers = rows[0] if rows else []
+    agent_columns = [i for field in ('מת"ל', 'מת״ל', 'מתל', 'מייל מתל', 'מייל מת"ל', 'מייל מת״ל')
+                     for i, title in enumerate(headers) if title.strip() == field]
     site = next((i for i, title in enumerate(headers) if title.strip() == "מספר אתר"), None)
     for index, row in enumerate(rows[1:], start=2):
         def cell(field):
             column = config[field] - 1
             return normalize_legacy_hebrew_text(row[column].strip()) if column < len(row) else ""
 
-        yield dict(row=index, sheet=config["sheet"], business_name=cell("business_col"),
+        agents = [clean_agent(row[i]) for i in agent_columns if i < len(row)]
+        agent = next((v for v in agents if v and "@" not in v), None) or next(filter(bool, agents), "")
+        yield dict(sales_agent=agent, row=index, sheet=config["sheet"], business_name=cell("business_col"),
                    customer_id=cell("customer_col"), order_id=cell("order_col"),
                    site_number=row[site].strip() if site is not None and site < len(row) else "",
                    project_number=row[3].strip() if len(row) > 3 else "",  # HOT project, column D
@@ -7655,6 +7661,7 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
                 "order_id": order_id,
                 "project_number": source.get("project_number", ""),
                 "site_number": source.get("site_number", ""),
+                "sales_agent": source.get("sales_agent", ""),
                 "notes": source.get("notes", "") if include_notes else "",
                 "project_manager": canonical_project_manager or project_manager,
                 "project_manager_raw": project_manager,
@@ -7765,6 +7772,7 @@ def build_feature_status_export_rows(entries):
             entry.get("project_manager") or entry.get("project_manager_raw") or "-",
             entry.get("date_display") or entry.get("date") or "-",
             entry.get("site_number") or "",
+            entry.get("sales_agent") or "",
             entry.get("notes") or "",
         ])
     return rows
@@ -9398,13 +9406,15 @@ def feature_cancellations_send():
     email, month = report_mail_parameters()
     if not email:
         return jsonify(ok=False), 400
-    period = f"{month[5:]}/{month[:4]}" if month else "כל החודשים"
+    period = f"{month[5:]}/{month[:4]}" if month else "שלושת החודשים האחרונים"
     try:
         report = load_report(get_gspread_client().open_by_key(SPREADSHEET_ID))
         content = report_excel(report, month)
+        if content is None:
+            return jsonify(ok=False, message="אין ביטולים לשליחה בטווח שנבחר מתוך שלושת החודשים האחרונים."), 400
         send_plain_email(
             email.strip(), f"Nimbus 360 | דוח ביטולים – {period}",
-            f"שלום,\n\nמצורף דוח הביטולים עבור {period}.\n\nNimbus 360",
+            f"שלום,\n\nמצורף דוח הביטולים עבור {period}. הדוח כולל רק ביטולים משלושת החודשים האחרונים.\n\nNimbus 360",
             attachments=[dict(filename=f"Nimbus-Cancellations-{month or 'all'}.xlsx",
                               content=content, maintype="application",
                               subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet")],
@@ -9469,13 +9479,13 @@ def features_status_send():
         if report["stale_since"]:
             return jsonify(ok=False, message="הנתונים לא עדכניים. יש לרענן את הדוח ולנסות שוב בעוד דקה."), 503
         fields = ("date_display", "service_label", "business_name", "customer_id", "order_id",
-                  "project_number", "site_number", "project_manager", "status", "notes")
+                  "project_number", "site_number", "project_manager", "sales_agent", "status", "notes")
         rows = [[entry[key] for key in fields] for entry in report["entries"]
                 if not feature or entry["service_key"] == feature]
         if not rows:
             return jsonify(ok=False, message="אין נתונים לשליחה בסינון שנבחר."), 400
-        headers = ["תאריך", "פיצ'ר", "שם לקוח", "ח.פ לקוח", "מס' הזמנה", "מס' פרויקט", "מספר אתר", "מנהל פרויקט", "סטטוס", "הערות"]
-        content = text_workbook("סטטוס פיצ'רים", headers, rows, (16, 28, 34, 18, 25, 20, 18, 26, 28, 48), wrap_column=10)
+        headers = ["תאריך", "פיצ'ר", "שם לקוח", "ח.פ לקוח", "מס' הזמנה", "מס' פרויקט", "מספר אתר", "מנהל פרויקט", 'מת"ל', "סטטוס", "הערות"]
+        content = text_workbook("סטטוס פיצ'רים", headers, rows, (16, 28, 34, 18, 25, 20, 18, 26, 30, 28, 48), wrap_column=11)
         period = report["month_display"]
         title = "דוח סטטוס פיצ'רים" + (f" – {rows[0][1]}" if feature else "")
         send_plain_email(
@@ -9535,10 +9545,10 @@ def features_status_export():
     rows = build_feature_status_export_rows(payload.get("entries") or [])
     if export_format == "csv":
         for row in rows:
-            for index in (-2, -1):
+            for index in (-3, -2, -1):
                 if row[index].lstrip().startswith(("=", "+", "-", "@")):
                     row[index] = "'" + row[index]
-    headers = ["שירות", "שם עסק", "סטטוס", "מספר הזמנה", "ח.פ", "מנהל פרויקט", "תאריך", "מספר אתר", "הערות"]
+    headers = ["שירות", "שם עסק", "סטטוס", "מספר הזמנה", "ח.פ", "מנהל פרויקט", "תאריך", "מספר אתר", 'מת"ל', "הערות"]
     query_type_label = {
         "all": "כללי",
         "customer_id": "ח.פ",
@@ -9561,7 +9571,7 @@ def features_status_export():
             download_name=f"features-status-{payload['month']}.csv",
         )
 
-    pdf_rows = rows or [["-", "לא נמצאו תוצאות לייצוא", "-", "-", "-", "-", "-", "", ""]]
+    pdf_rows = rows or [["-", "לא נמצאו תוצאות לייצוא", "-", "-", "-", "-", "-", "", "", ""]]
     pdf_buffer = build_pdf_buffer(
         title="דו\"ח סטטוס פיצ'רים",
         metadata_rows=[
@@ -9573,9 +9583,9 @@ def features_status_export():
         ],
         headers=headers,
         rows=pdf_rows,
-        rtl_columns={0, 1, 2, 5, 8},
+        rtl_columns={0, 1, 2, 5, 8, 9},
         pagesize=A4[::-1],
-        column_widths=[width * mm for width in (26, 32, 26, 30, 25, 28, 26, 24, 50)],
+        column_widths=[width * mm for width in (24, 28, 24, 26, 24, 26, 25, 22, 32, 36)],
         emphasis_columns={2},
         emphasis_meta_labels={"חודש", "מנהל פרויקט", "סטטוס", "תוצאות"},
     )

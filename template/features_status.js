@@ -304,7 +304,7 @@ let reportPage = 0;
 function reportValues(entry) {
   return [entry.date_display, entry.service_label, entry.business_name, entry.customer_id,
     entry.order_id, entry.project_number, entry.site_number, entry.project_manager || entry.project_manager_raw,
-    entry.status || "לא הוגדר", entry.notes];
+    entry.sales_agent, entry.status || "לא הוגדר", entry.notes];
 }
 
 function renderReportPage() {
@@ -315,7 +315,7 @@ function renderReportPage() {
     const row = reportRows.insertRow();
     reportValues(entry).forEach((value, index) => {
       const cell = row.insertCell();
-      if (index === 8) {
+      if (index === 9) {
         const badge = document.createElement("span");
         badge.className = "status-chip " + normalizeStatusClass(entry.status_category);
         badge.textContent = value;
@@ -328,7 +328,7 @@ function renderReportPage() {
   }
   if (!filteredEntries.length) {
     const empty = reportRows.insertRow().insertCell();
-    empty.colSpan = 10;
+    empty.colSpan = 11;
     empty.textContent = "לא נמצאו פיצ'רים התואמים לסינון.";
   }
   resultsCountLabel.textContent = filteredEntries.length;

@@ -192,8 +192,8 @@ class NimbusReportTests(unittest.TestCase):
                            allowed_pages=["features_status"], access_level="read_write")
         self.assertIn('id="status-mail"', client.get("/features-status").get_data(as_text=True))
         base = ["עסק", "00123", "", "00456", "905", "דנה כהן", "01/12/2026"]
-        self.sheets[app.SHEET_NAME][0] = [""] * 14 + ["מספר אתר"]
-        self.sheets[app.SHEET_NAME].extend([base + ["ממתין לאישור", "", "", "לתאם עם הלקוח", "", "", "פניה", "00057"]] * 31 + [base + ["בוצע"]])
+        self.sheets[app.SHEET_NAME][0] = [""] * 11 + ['מת"ל', "מייל מתל", "", "מספר אתר"]
+        self.sheets[app.SHEET_NAME].extend([base + ["ממתין לאישור", "", "", "לתאם עם הלקוח", "שם בדיקה", "other@example.com", "פניה", "00057"]] * 31 + [base + ["בוצע"]])
         self.sheets[app.SHEET_NAME].append(base[:5] + ["מעין כהן", base[6], "ממתין"])
         self.sheets[app.BOT_SHEET_NAME].append(base + ["ממתין"])
         for invalid in [dict(email="a,b@example.com"), dict(month=""), dict(month="2026-13"),
@@ -207,10 +207,11 @@ class NimbusReportTests(unittest.TestCase):
         sheet = load_workbook(BytesIO(file["content"])).active
         self.assertEqual(sheet.max_row, 32)
         self.assertEqual(list(sheet.values)[1], ("01/12/2026", "SMS", "עסק", "00123", "905",
-                                                "00456", "00057", "דנה כהן", "ממתין לאישור", "לתאם עם הלקוח"))
+                                                "00456", "00057", "דנה כהן", "שם בדיקה", "ממתין לאישור", "לתאם עם הלקוח"))
         self.assertEqual(sheet["G1"].value, "מספר אתר")
-        self.assertEqual(sheet["J1"].value, "הערות")
-        self.assertTrue(sheet["J2"].alignment.wrap_text)
+        self.assertEqual(sheet["I1"].value, 'מת"ל')
+        self.assertEqual(sheet["K1"].value, "הערות")
+        self.assertTrue(sheet["K2"].alignment.wrap_text)
         self.assertTrue(client.post(path, json=data).json["ok"])
         full = load_workbook(BytesIO(send.call_args.kwargs["attachments"][0]["content"])).active
         self.assertEqual(full.max_row, 35)

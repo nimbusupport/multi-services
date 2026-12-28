@@ -106,7 +106,12 @@
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({email: $("cancel-recipient").value.trim(), month: $("month").value})
       });
-      if (!response.ok || !(await response.json()).ok) throw new Error();
+      const result = await response.json();
+      if (!response.ok || !result.ok) {
+        note.className = "mail-error";
+        note.textContent = result.message || "נכשל בשליחת מייל";
+        return;
+      }
       note.className = "mail-ok";
       note.textContent = 'דו"ח נשלח בהצלחה';
       dismiss = setTimeout(() => { note.textContent = ""; }, 3000);

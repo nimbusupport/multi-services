@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap">
   <link rel="stylesheet" href="/home.css">
-  <link rel="stylesheet" href="/features_status.css?v=20261228-7">
+  <link rel="stylesheet" href="/features_status.css?v=20261228-8">
 </head>
 <body class="dashboard-page features-status-page">
   {% set active_nav = "report" %}
@@ -179,7 +179,7 @@
             <select id="report-feature"><option value="">כל הפיצ'רים</option></select>
           </label>
           <label class="toolbar-field">חיפוש בטבלה
-            <input id="report-search" type="search" placeholder="לקוח, ח.פ, הזמנה, מס' פרויקט, מספר אתר או סטטוס">
+            <input id="report-search" type="search" placeholder="לקוח, ח.פ, הזמנה, מס' פרויקט, מספר אתר, מת&quot;ל או סטטוס">
           </label>
           <small id="report-filter-note">הסינון בטבלה משפיע על התצוגה בלבד.</small>
         </div>
@@ -195,6 +195,7 @@
                 <th scope="col">מס' פרויקט</th>
                 <th scope="col">מספר אתר</th>
                 <th scope="col">מנהל פרויקט</th>
+                <th scope="col">מת"ל</th>
                 <th scope="col">סטטוס</th>
                 <th scope="col">הערות</th>
               </tr>
@@ -211,6 +212,6 @@
     </section>
   </main>
 
-  <script src="/features_status.js?v=20261228-7"></script>
+  <script src="/features_status.js?v=20261228-8"></script>
 </body>
 </html>

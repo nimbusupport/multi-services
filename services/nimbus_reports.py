@@ -4,6 +4,7 @@ from datetime import datetime
 import re
 
 from services import nimbus_features as features, nimbus_forms as forms, nimbus_order_inbox as inbox
+from services.cancellation_report import clean_agent
 from services.nimbus_recording_sync import ISRAEL, order_key
 
 
@@ -18,6 +19,7 @@ SKU_SERVICE.update(NIMBUS_ONLY)
 CARD_SELECT = ",".join((
     "id", "order_id", "order_number", "business_id:card->>business_id",
     "business_name:card->>business_name", "created_at:card->>created_at",
+    "agent_name:card->sales_agent->>name", "agent_email:card->sales_agent->>email",
     "project_number:card->>project_number", "site_number:card->>site_number", "project_manager:card->project_manager->>name", "features:card->features",
 ))
 
@@ -115,6 +117,7 @@ def status_rows(cards, receipts, completions):
         base = dict(row=None, business_name=card.get("business_name") or "",
                     customer_id=card.get("business_id") or "", order_id=card["order_number"],
                     project_number=card.get("project_number") or "",
+                    sales_agent=clean_agent(card.get("agent_name")) or clean_agent(card.get("agent_email")),
                     site_number=str(card.get("site_number") or "").strip(),
                     project_manager=card.get("project_manager") or "", sheet="Nimbus 360",
                     date=local_date(card.get("created_at")))
@@ -170,7 +173,7 @@ def merge_rows(sheet_rows, nimbus_rows):
         matched.add(index)
         current = nimbus_rows[index]
         merged = {**row, **{k: v for k, v in current.items() if v}}
-        for field in ("project_number", "site_number"):
+        for field in ("project_number", "site_number", "sales_agent"):
             if row.get(field):
                 merged[field] = row[field]
         if not current.get("forms_pending") and current["status"] != "בוצע" and row["status"] != "לא הוגדר":

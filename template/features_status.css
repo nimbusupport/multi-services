@@ -629,7 +629,7 @@ body.features-status-page {
 }
 
 .status-report td:nth-child(3) { font-weight: 700; }
-.status-report td:nth-child(10) {
+.status-report td:nth-child(11) {
   width: 240px;
   max-width: 280px;
   white-space: pre-wrap;

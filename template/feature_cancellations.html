@@ -64,7 +64,7 @@
         <input id="cancel-recipient" type="email" dir="ltr" placeholder="name@example.com" maxlength="254" required>
       </label>
       <button type="submit" class="toolbar-btn" id="cancel-send" disabled><i class="fa-solid fa-paper-plane"></i> שלח</button>
-      <span class="inline-message">קובץ Excel לפי חודש הביטול שנבחר, ללא סינון לפי חיפוש או דירוג</span>
+      <span class="inline-message">קובץ Excel יכלול רק ביטולים משלושת החודשים האחרונים ובהתאם לחודש שנבחר. החיפוש והדירוג אינם משפיעים על השליחה.</span>
       <span id="mail-feedback" role="status" aria-live="polite"></span>
     </form>
     {% endif %}
@@ -87,6 +87,6 @@
     </div>
   </main>
   <script src="/nav.js"></script>
-  <script src="/feature_cancellations.js?v=20261223-5"></script>
+  <script src="/feature_cancellations.js?v=20261228-1"></script>
 </body>
 </html>
