@@ -192,7 +192,8 @@ class NimbusReportTests(unittest.TestCase):
                            allowed_pages=["features_status"], access_level="read_write")
         self.assertIn('id="status-mail"', client.get("/features-status").get_data(as_text=True))
         base = ["עסק", "00123", "", "00456", "905", "דנה כהן", "01/12/2026"]
-        self.sheets[app.SHEET_NAME].extend([base + ["ממתין לאישור", "", "", "לתאם עם הלקוח"]] * 31 + [base + ["בוצע"]])
+        self.sheets[app.SHEET_NAME][0] = [""] * 14 + ["מספר אתר"]
+        self.sheets[app.SHEET_NAME].extend([base + ["ממתין לאישור", "", "", "לתאם עם הלקוח", "", "", "פניה", "00057"]] * 31 + [base + ["בוצע"]])
         self.sheets[app.SHEET_NAME].append(base[:5] + ["מעין כהן", base[6], "ממתין"])
         self.sheets[app.BOT_SHEET_NAME].append(base + ["ממתין"])
         for invalid in [dict(email="a,b@example.com"), dict(month=""), dict(month="2026-13"),
@@ -206,9 +207,10 @@ class NimbusReportTests(unittest.TestCase):
         sheet = load_workbook(BytesIO(file["content"])).active
         self.assertEqual(sheet.max_row, 32)
         self.assertEqual(list(sheet.values)[1], ("01/12/2026", "SMS", "עסק", "00123", "905",
-                                                "00456", "דנה כהן", "ממתין לאישור", "לתאם עם הלקוח"))
-        self.assertEqual(sheet["I1"].value, "הערות")
-        self.assertTrue(sheet["I2"].alignment.wrap_text)
+                                                "00456", "00057", "דנה כהן", "ממתין לאישור", "לתאם עם הלקוח"))
+        self.assertEqual(sheet["G1"].value, "מספר אתר")
+        self.assertEqual(sheet["J1"].value, "הערות")
+        self.assertTrue(sheet["J2"].alignment.wrap_text)
         self.assertTrue(client.post(path, json=data).json["ok"])
         full = load_workbook(BytesIO(send.call_args.kwargs["attachments"][0]["content"])).active
         self.assertEqual(full.max_row, 35)
@@ -260,8 +262,8 @@ class NimbusReportTests(unittest.TestCase):
         self.assertNotIn("לא להצגה", csv.get_data(as_text=True))
         self.batch.assert_called_once()
         self.assertEqual(len(self.batch.call_args.args[1]), 6)
-        self.assertIn("'SMS'!A:K", self.batch.call_args.args[1])
-        self.assertIn(f"'{app.HUMAN_SERVICE_SHEET_NAME}'!A:O", self.batch.call_args.args[1])
+        self.assertIn("'SMS'!A:R", self.batch.call_args.args[1])
+        self.assertIn(f"'{app.HUMAN_SERVICE_SHEET_NAME}'!A:R", self.batch.call_args.args[1])
         self.book.worksheet.assert_not_called()
 
     def test_status_concurrent_requests_and_quota_recovery(self):
