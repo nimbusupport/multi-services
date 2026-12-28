@@ -59,12 +59,18 @@ class NimbusReportTests(unittest.TestCase):
         book = Mock()
         book.worksheet.side_effect = lambda name: Mock(get_all_values=lambda: self.sheets[name])
         self.book = book
+        self.google = Mock(open_by_key=lambda key: book)
+        self.batch = self.google.http_client.values_batch_get
+        self.batch.side_effect = lambda key, ranges: {"valueRanges": [
+            {"values": self.sheets[config["sheet"]]} for config in app.FEATURE_STATUS_SERVICES
+        ]}
         for mock in (patch.object(app, "supabase_ticketing_enabled", return_value=True),
+                     patch.object(app, "FEATURE_STATUS_CACHE", {}),
                      patch.object(reports, "orders", return_value=self.cards),
                      patch.object(reports, "receipts", return_value=self.receipts),
                      patch.object(app, "dashboard_services_waiting_total", return_value=0),
                      patch.object(app, "FEATURE_REPORT_SERVICES", {"sms": app.FEATURE_REPORT_SERVICES["sms"]}),
-                     patch.object(app, "get_gspread_client", return_value=Mock(open_by_key=lambda key: book))):
+                     patch.object(app, "get_gspread_client", return_value=self.google)):
             mock.start()
             self.addCleanup(mock.stop)
         app.invalidate_feature_report_cache()
@@ -153,10 +159,12 @@ class NimbusReportTests(unittest.TestCase):
         self.assertEqual(graph["months"][1]["total"], 4)
 
     def test_exact_manager_and_search_types_share_merged_results(self):
+        self.cards[0]["project_number"] = "00123"
         result = app.build_feature_status_dashboard("2026-12", "מעין כהן", "project_manager")
         self.assertCountEqual(result["available_project_managers"], ["מעין כהן", "דנה כהן"])
         entry, = result["entries"]
         self.assertEqual(entry["order_id"], "ORD-2026-00905")
+        self.assertEqual(entry["project_number"], "00123")
         self.assertEqual(entry["date"], "2026-12-01")
         self.assertEqual(entry["status"], "בוצע")
         self.assertEqual(app.build_feature_status_export_rows([entry])[0][5], "מעין כהן")
@@ -168,6 +176,81 @@ class NimbusReportTests(unittest.TestCase):
         ids = app.build_feature_status_dashboard("2026-12", "1234567", "customer_id", "ממתין")
         self.assertEqual(len(ids["entries"]), 2)
         self.assertFalse(app.build_feature_status_dashboard("2026-12", "עסק", "customer_id")["entries"])
+
+    def test_monthly_sheet_view_keeps_each_feature_status(self):
+        base = ["עסק", "1234567", "", "00456", "905", "דנה כהן"]
+        self.sheets[app.SHEET_NAME].extend([
+            base + ["01/12/2026", "ממתין לאישור"],
+            base + ["31/12/2026", "בוצע"],
+            base + ["01/01/2027", "מבוטל"],
+        ])
+        self.sheets[app.RECORDING_OPENING_SHEET_NAME].append(base + ["02/12/2026", "", "בבדיקה"])
+        self.sheets[app.F2M_SHEET_NAME].append(base + ["03/12/2026", "", "04/12/2026"])
+        client = app.app.test_client()
+        with client.session_transaction() as session:
+            session.update(logged_in=True, allowed_pages=["features_status"])
+        params = dict(month="2026-12", source="sheets")
+        data = client.get("/features-status-data", query_string=params).get_json()
+        self.assertEqual(data["summary"]["total_entries"], 4)
+        self.assertEqual(data["visible_entry_count"], 4)
+        self.assertEqual({item["project_number"] for item in data["entries"]}, {"00456"})
+        self.assertEqual([item["status"] for item in data["entries"]],
+                         ["בוצע", "לא הוגדר", "בבדיקה", "ממתין לאישור"])
+        self.assertEqual(data["services"][0]["key"], "sms")
+        self.assertEqual(data["services"][0]["entry_count"], 2)
+        params.update(status="ממתין", query_type="project_manager", query="דנה כהן")
+        result = client.get("/features-status-data", query_string=params).get_json()
+        self.assertEqual([item["status"] for item in result["entries"]], ["ממתין לאישור"])
+        csv = client.get("/features-status-export", query_string=dict(params, format="csv"))
+        self.assertIn("ממתין לאישור", csv.get_data(as_text=True))
+        self.batch.assert_called_once()
+        self.assertEqual(len(self.batch.call_args.args[1]), 6)
+        self.assertIn("'SMS'!A:H", self.batch.call_args.args[1])
+        self.assertIn(f"'{app.HUMAN_SERVICE_SHEET_NAME}'!A:O", self.batch.call_args.args[1])
+        self.book.worksheet.assert_not_called()
+
+    def test_status_concurrent_requests_and_quota_recovery(self):
+        from concurrent.futures import ThreadPoolExecutor
+        def load(month):
+            return app.build_feature_status_dashboard(month, sheet_month=True)
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            results = list(pool.map(load, ["2026-10", "2026-12"] * 5))
+        self.assertEqual([r["visible_entry_count"] for r in results], [1, 0] * 5)
+        self.batch.assert_called_once()
+        app.FEATURE_STATUS_CACHE["features"]["expires"] = 0
+        fetch = self.batch.side_effect
+        self.batch.side_effect = RuntimeError("Quota exceeded")
+        stale = load("2026-10")
+        self.assertTrue(stale["stale_since"])
+        self.assertEqual(stale["entries"], results[0]["entries"])
+        self.assertEqual(load("2026-12")["visible_entry_count"], 0)
+        self.assertEqual(self.batch.call_count, 2)
+        app.FEATURE_STATUS_CACHE["features"]["retry_at"] = 0
+        self.batch.side_effect = fetch
+        self.assertFalse(load("2026-10")["stale_since"])
+        self.assertEqual(self.batch.call_count, 3)
+
+    def test_status_cold_quota_error_does_not_repeat_requests(self):
+        self.batch.side_effect = RuntimeError("Quota exceeded")
+        for _ in range(2):
+            with self.assertRaisesRegex(RuntimeError, "(?i)quota exceeded"):
+                app.build_feature_status_dashboard("2026-12", sheet_month=True)
+        self.batch.assert_called_once()
+
+    def test_status_search_reuses_monthly_snapshot_and_manual_allocations(self):
+        self.receipts.append(receipt("00908", None))
+        features = self.batch.side_effect
+        self.batch.side_effect = lambda key, ranges: (
+            {"valueRanges": [{"values": self.sheets[app.CGR_SHEET_NAME]}]}
+            if len(ranges) == 1 else features(key, ranges)
+        )
+        app.build_feature_status_dashboard("2026-12", sheet_month=True)
+        for number in ("905", "906"):
+            found = app.build_feature_status_dashboard("2026-10", number, "order_id", sheet_month=True)
+            self.assertEqual(len(found["entries"]), 1)
+        self.assertEqual([len(call.args[1]) for call in self.batch.call_args_list], [6, 1])
+        self.book.worksheet.assert_not_called()
 
     def test_sms_sheet_cannot_create_or_override_forms_orders(self):
         self.cards.append(card("00909", "דנה כהן"))

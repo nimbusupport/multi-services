@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap">
   <link rel="stylesheet" href="/home.css">
-  <link rel="stylesheet" href="/features_status.css?v=20261112-1">
+  <link rel="stylesheet" href="/features_status.css?v=20261228-3">
 </head>
 <body class="dashboard-page features-status-page">
   {% set active_nav = "report" %}
@@ -26,7 +26,7 @@
         <p class="status-kicker">סטטוס פיצ'רים חודשי</p>
         <h1>סטטוס פיצ'רים</h1>
         <p class="status-subtitle">
-          נתוני Nimbus 360 והגיליונות לחודש הנבחר. חיפוש כללי, חיפוש לפי ח.פ או לפי מספר הזמנה כוללים את כל החודשים.
+          הסטטוס של כל פיצ'ר בחודש הנבחר מוצג כפי שנרשם בגיליון שלו. חיפוש כללי, חיפוש לפי ח.פ או לפי מספר הזמנה כוללים את כל החודשים ואת נתוני Nimbus 360.
         </p>
       </div>
 
@@ -144,7 +144,7 @@
       <div class="section-head">
         <div>
           <p class="section-kicker">תוצאות</p>
-          <h2>כל הפיצ'רים של החודש</h2>
+          <h2>כל הפיצ'רים של החודש <bdi id="results-period"></bdi></h2>
         </div>
         <div class="results-head-side">
           <div class="section-chip soft">
@@ -165,10 +165,43 @@
         </div>
       </div>
       <p id="results-export-hint" class="results-export-hint">אפשרות ההורדה זמינה אחרי סינון לפי מנהל פרויקט.</p>
-      <div id="feature-status-results" class="results-grid"></div>
+      <div id="feature-status-results" class="hidden">
+        <div class="report-filters">
+          <label class="toolbar-field">פיצ'ר
+            <select id="report-feature"><option value="">כל הפיצ'רים</option></select>
+          </label>
+          <label class="toolbar-field">חיפוש בטבלה
+            <input id="report-search" type="search" placeholder="לקוח, ח.פ, הזמנה, מס' פרויקט או סטטוס">
+          </label>
+          <small>הסינון בטבלה משפיע על התצוגה בלבד.</small>
+        </div>
+        <div class="report-scroll" tabindex="0" role="region" aria-label="רשימת פיצ'רים">
+          <table class="status-report" aria-label="סטטוס לפי פיצ'ר">
+            <thead>
+              <tr>
+                <th scope="col">תאריך</th>
+                <th scope="col">פיצ'ר</th>
+                <th scope="col">שם לקוח</th>
+                <th scope="col">ח.פ לקוח</th>
+                <th scope="col">מס' הזמנה</th>
+                <th scope="col">מס' פרויקט</th>
+                <th scope="col">מנהל פרויקט</th>
+                <th scope="col">סטטוס</th>
+                <th scope="col">מקור</th>
+              </tr>
+            </thead>
+            <tbody id="report-rows"></tbody>
+          </table>
+        </div>
+        <div class="report-pages">
+          <button id="report-prev" type="button" class="toolbar-btn toolbar-btn-ghost" disabled>הקודם</button>
+          <span id="report-count" role="status"></span>
+          <button id="report-next" type="button" class="toolbar-btn toolbar-btn-ghost" disabled>הבא</button>
+        </div>
+      </div>
     </section>
   </main>
 
-  <script src="/features_status.js?v=20261221-1"></script>
+  <script src="/features_status.js?v=20261228-4"></script>
 </body>
 </html>

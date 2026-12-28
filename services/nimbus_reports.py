@@ -18,7 +18,7 @@ SKU_SERVICE.update(NIMBUS_ONLY)
 CARD_SELECT = ",".join((
     "id", "order_id", "order_number", "business_id:card->>business_id",
     "business_name:card->>business_name", "created_at:card->>created_at",
-    "project_manager:card->project_manager->>name", "features:card->features",
+    "project_number:card->>project_number", "project_manager:card->project_manager->>name", "features:card->features",
 ))
 
 
@@ -114,6 +114,7 @@ def status_rows(cards, receipts, completions):
         recorded = by_order[order_id]
         base = dict(row=None, business_name=card.get("business_name") or "",
                     customer_id=card.get("business_id") or "", order_id=card["order_number"],
+                    project_number=card.get("project_number") or "",
                     project_manager=card.get("project_manager") or "", sheet="Nimbus 360",
                     date=local_date(card.get("created_at")))
         for completion in sms[order_id]:
@@ -168,6 +169,8 @@ def merge_rows(sheet_rows, nimbus_rows):
         matched.add(index)
         current = nimbus_rows[index]
         merged = {**row, **{k: v for k, v in current.items() if v}}
+        if row.get("project_number"):
+            merged["project_number"] = row["project_number"]
         if not current.get("forms_pending") and current["status"] != "בוצע" and row["status"] != "לא הוגדר":
             merged.update(status=row["status"], date=row["date"] or current["date"])
         merged["sheet"] = row["sheet"] + " / Nimbus 360"

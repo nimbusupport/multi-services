@@ -17,6 +17,7 @@ import json
 import mimetypes
 import smtplib
 import time
+from threading import Lock
 import pandas as pd
 import gspread
 import requests
@@ -917,6 +918,9 @@ FEATURE_REPORT_COUNTS_CACHE_TTL_SECONDS = 60
 FEATURE_REPORT_MONTHLY_TOTALS_CACHE_TTL_SECONDS = 120
 FEATURE_REPORT_COUNTS_CACHE = {}
 FEATURE_REPORT_MONTHLY_TOTALS_CACHE = {}
+FEATURE_STATUS_CACHE = {}
+FEATURE_STATUS_LOCK = Lock()
+FEATURE_STATUS_TTL = 60
 DASHBOARD_WAITING_TOTAL_CACHE_TTL_SECONDS = 30
 DASHBOARD_WAITING_TOTAL_CACHE = {"expires_at": 0.0, "value": None}
 
@@ -983,7 +987,8 @@ def keyed_cache_stale_get(cache_map, cache_key):
 def is_google_sheets_quota_error(exc):
     text = str(exc or "").lower()
     return (
-        "quota exceeded" in text
+        getattr(exc, "code", None) == 429
+        or "quota exceeded" in text
         or "read requests per minute per user" in text
         or "sheets.googleapis.com" in text and "429" in text
     )
@@ -6064,7 +6069,7 @@ def get_active_users_for(service_name: str):
 
 def api_error(message, status=500, code="server_error"):
     raw_message = str(message)
-    if is_google_sheets_quota_error(raw_message):
+    if is_google_sheets_quota_error(message):
         user_message = "המערכת עמוסה כרגע בשל מגבלת קריאה זמנית מול Google Sheets. נסה/י שוב בעוד דקה."
     elif code == "google_auth_or_sheet_error":
         user_message = "אירעה שגיאה זמנית בטעינת הנתונים מהמערכת. נסה/י שוב בעוד רגע."
@@ -7113,11 +7118,15 @@ def count_done_recordings_by_month(start_month, end_month):
 
 def sms_report_completions(spreadsheet, receipts):
     config = FEATURE_REPORT_SERVICES["sms"]
-    rows = spreadsheet.worksheet(config["sheet"]).get_all_values()[1:]
+    return sms_completions_from_rows(spreadsheet.worksheet(config["sheet"]).get_all_values(), receipts)
+
+
+def sms_completions_from_rows(rows, receipts):
+    config = FEATURE_REPORT_SERVICES["sms"]
     allocations = (
         (index, (row[5].strip() if len(row) > 5 else "") or row[CGR_COL_NUMBER - 1], row[CGR_COL_DOMAIN - 1],
          parse_report_date(row[CGR_COL_DATE - 1], config["date_order"]))
-        for index, row in enumerate(rows, 2)
+        for index, row in enumerate(rows[1:], 2)
         if len(row) >= CGR_COL_USED and report_checkbox_marked(row[CGR_COL_USED - 1])
     )
     return nimbus_reports.sms_completions(receipts, allocations)
@@ -7484,8 +7493,47 @@ def sort_feature_status_project_managers(managers):
     return ordered
 
 
-def feature_status_sheet_rows(spreadsheet, config):
-    rows = spreadsheet.worksheet(config["sheet"]).get_all_values()
+def feature_status_snapshot(*, allocations=False):
+    # Share unfiltered rows across months, filters and exports. Never mutate a published snapshot.
+    with FEATURE_STATUS_LOCK:
+        cache = FEATURE_STATUS_CACHE.setdefault("allocations" if allocations else "features", {})
+        now = time.monotonic()
+        if now < cache.get("retry_at", 0):
+            if "rows" not in cache:
+                raise RuntimeError("Google Sheets quota exceeded")
+            return cache["rows"], cache["updated"]
+        if now < cache.get("expires", 0):
+            return cache["rows"], ""
+
+        if allocations:
+            ranges = {CGR_SHEET_NAME: gspread.utils.absolute_range_name(CGR_SHEET_NAME, "A:F")}
+        else:
+            ranges = {}
+            for config in FEATURE_STATUS_SERVICES:
+                last = max(value for key, value in config.items() if key.endswith("_col"))
+                column = gspread.utils.rowcol_to_a1(1, last)[:-1]
+                ranges[config["sheet"]] = gspread.utils.absolute_range_name(config["sheet"], f"A:{column}")
+        try:
+            client = get_gspread_client()
+            client.set_timeout((5, 25))
+            response = client.http_client.values_batch_get(SPREADSHEET_ID, list(ranges.values()))
+            values = response["valueRanges"]
+            if len(values) != len(ranges):
+                raise ValueError("Incomplete feature status response")
+            rows = {name: result.get("values", []) for name, result in zip(ranges, values)}
+        except Exception as exc:
+            if not is_google_sheets_quota_error(exc):
+                raise
+            cache["retry_at"] = time.monotonic() + FEATURE_STATUS_TTL
+            if "rows" not in cache:
+                raise
+            return cache["rows"], cache["updated"]
+        cache.update(rows=rows, updated=israel_now().strftime("%d/%m/%Y %H:%M"),
+                     expires=time.monotonic() + FEATURE_STATUS_TTL, retry_at=0)
+        return rows, ""
+
+
+def feature_status_sheet_rows(rows, config, *, exact_status=False):
     for index, row in enumerate(rows[1:], start=2):
         def cell(field):
             column = config[field] - 1
@@ -7493,20 +7541,14 @@ def feature_status_sheet_rows(spreadsheet, config):
 
         yield dict(row=index, sheet=config["sheet"], business_name=cell("business_col"),
                    customer_id=cell("customer_col"), order_id=cell("order_col"),
+                   project_number=row[3].strip() if len(row) > 3 else "",  # HOT project, column D
                    project_manager=cell("project_manager_col"),
-                   status=normalize_legacy_hebrew_text(resolve_feature_status_value(row, config)),
+                   status=(cell("status_col") or "לא הוגדר") if exact_status else
+                          normalize_legacy_hebrew_text(resolve_feature_status_value(row, config)),
                    date=parse_report_date(cell("date_col"), config["date_order"]))
 
 
-def build_feature_status_dashboard(month_value="", query_text="", query_type="all", status_filter="", project_manager_filter=""):
-    selected_month = feature_status_selected_month(month_value)
-    all_months = bool(str(query_text or "").strip()) and query_type in {"all", "customer_id", "order_id"}
-    client = get_gspread_client()
-    spreadsheet = client.open_by_key(SPREADSHEET_ID)
-    services = []
-    all_entries = []
-    query_scope_entries = []
-    available_statuses = set()
+def merged_feature_status_sources(read_sheet, query_text, project_manager_filter):
     cards, receipts = [], []
     with ThreadPoolExecutor(max_workers=2) as pool:
         use_nimbus = supabase_ticketing_enabled()
@@ -7514,14 +7556,14 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
             orders_job = pool.submit(list, nimbus_reports.orders(_supabase_request))
             receipts_job = pool.submit(list, nimbus_reports.receipts(_supabase_request))
         # SMS is exported to Sheets. Only Forms orders and their receipts supply customer status.
-        sheets = {config["key"]: list(feature_status_sheet_rows(spreadsheet, config))
+        sheets = {config["key"]: list(feature_status_sheet_rows(read_sheet(config["sheet"]), config))
                   for config in FEATURE_STATUS_SERVICES if config["key"] != "sms"}
         if use_nimbus:
             cards, receipts = orders_job.result(), receipts_job.result()
     monthly_sms = not str(query_text or "").strip() and not project_manager_filter
     manual_sms = any(not r.get("numbercgr") and r["feature_key"].split(":")[0] in nimbus_forms.SMS_SKUS
                      for r in receipts)
-    completions = (sms_report_completions(spreadsheet, receipts) if monthly_sms or manual_sms
+    completions = (sms_completions_from_rows(read_sheet(CGR_SHEET_NAME), receipts) if monthly_sms or manual_sms
                    else nimbus_reports.sms_completions(receipts, []))
     nimbus_rows = nimbus_reports.status_rows(cards, receipts, completions)
     available_project_managers = {
@@ -7532,10 +7574,10 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
     for sku, key in nimbus_reports.NIMBUS_ONLY.items():
         if nimbus_rows.get(key):
             configs.append({"key": key, "label": nimbus_forms.SKU_FEATURES[sku], "sheet": "Nimbus 360"})
+    sources = []
     for config in configs:
         sheet_rows = sheets.get(config["key"], [])
         combined = nimbus_reports.merge_rows(sheet_rows, nimbus_rows[config["key"]])
-        entries = []
         if config["key"] == "sms" and monthly_sms:
             # Legacy completed SMS is counted by allocated number, never by a second order row.
             combined = [entry for entry in combined if not (
@@ -7545,6 +7587,44 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
             combined.extend(dict(item, sheet=CGR_SHEET_NAME, status=STATUS_DONE, customer_id="",
                                  order_id="", project_manager="") for item in completions if not item.get("order_id"))
 
+        sources.append((config, combined))
+    return sources, available_project_managers
+
+
+def build_feature_status_dashboard(month_value="", query_text="", query_type="all", status_filter="", project_manager_filter="", *, sheet_month=False):
+    selected_month = feature_status_selected_month(month_value)
+    all_months = bool(str(query_text or "").strip()) and query_type in {"all", "customer_id", "order_id"}
+    stale_since = ""
+    if sheet_month:
+        snapshot, stale_since = feature_status_snapshot()
+
+        def read_sheet(name):
+            nonlocal stale_since
+            if name == CGR_SHEET_NAME:
+                allocations, stale = feature_status_snapshot(allocations=True)
+                stale_since = stale_since or stale
+                return allocations[name]
+            return snapshot[name]
+    else:
+        spreadsheet = get_gspread_client().open_by_key(SPREADSHEET_ID)
+
+        def read_sheet(name):
+            return spreadsheet.worksheet(name).get_all_values()
+
+    services = []
+    all_entries = []
+    query_scope_entries = []
+    available_statuses = set()
+    sheet_month = sheet_month and not all_months
+    if sheet_month:
+        available_project_managers = set()
+        sources = ((config, feature_status_sheet_rows(read_sheet(config["sheet"]), config, exact_status=True))
+                   for config in FEATURE_STATUS_SERVICES)
+    else:
+        sources, available_project_managers = merged_feature_status_sources(read_sheet, query_text, project_manager_filter)
+
+    for config, combined in sources:
+        entries = []
         for source in combined:
             entry_date = source["date"]
             if not all_months and (not entry_date or entry_date.replace(day=1) != selected_month):
@@ -7565,9 +7645,10 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
                 "business_name": business_name,
                 "customer_id": customer_id,
                 "order_id": order_id,
+                "project_number": source.get("project_number", ""),
                 "project_manager": canonical_project_manager or project_manager,
                 "project_manager_raw": project_manager,
-                "status": display_status,
+                "status": status_value if sheet_month else display_status,
                 "status_raw": status_value,
                 "status_category": canonical_status,
                 "date": entry_date.strftime("%Y-%m-%d") if entry_date else "",
@@ -7599,6 +7680,8 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
             entries.append(entry)
             all_entries.append(entry)
 
+        if sheet_month:
+            entries.sort(key=lambda entry: (entry["date"], entry["row"]), reverse=True)
         # Allocation domains supply SMS counters, not customer feature cards.
         visible_entries = [
             entry for entry in entries
@@ -7639,6 +7722,7 @@ def build_feature_status_dashboard(month_value="", query_text="", query_type="al
         "month": selected_month.strftime("%Y-%m"),
         "month_display": "כל החודשים" if all_months else selected_month.strftime("%m/%Y"),
         "all_months": all_months,
+        "stale_since": stale_since,
         "query": str(query_text or "").strip(),
         "query_type": query_type if query_type in {"all", "customer_id", "order_id", "project_manager"} else "all",
         "status_filter": str(status_filter or "").strip(),
@@ -9363,6 +9447,7 @@ def features_status_data():
             query_type=request.args.get("query_type", "all"),
             status_filter=request.args.get("status", ""),
             project_manager_filter=request.args.get("project_manager", ""),
+            sheet_month=request.args.get("source") == "sheets",
         )
     except ValueError as exc:
         return api_error(exc, 400, "invalid_features_status_query")
@@ -9384,6 +9469,7 @@ def features_status_export():
             query_type=request.args.get("query_type", "all"),
             status_filter=request.args.get("status", ""),
             project_manager_filter=request.args.get("project_manager", ""),
+            sheet_month=request.args.get("source") == "sheets",
         )
     except ValueError as exc:
         return api_error(exc, 400, "invalid_features_status_query")

@@ -118,6 +118,7 @@ function buildRequestParams() {
   const projectManagerValue = projectManagerFilterSelect.value;
   const queryValue = queryType === "project_manager" ? projectManagerValue : queryInput.value.trim();
   return new URLSearchParams({
+    source: "sheets",
     month: monthInput.value || currentMonthValue(),
     query: queryValue,
     query_type: queryType,
@@ -154,18 +155,6 @@ function setLoadingState(isLoading) {
   toolbarSurface?.classList.toggle("is-loading", isLoading);
   summarySurface?.classList.toggle("is-loading", isLoading);
   resultsSurface?.classList.toggle("is-loading", isLoading);
-}
-
-function renderLoadingState() {
-  results.innerHTML = Array.from({ length: 6 }).map(() => `
-    <article class="service-status-skeleton">
-      <div class="skeleton-line title"></div>
-      <div class="skeleton-line short"></div>
-      <div class="skeleton-line medium"></div>
-      <div class="skeleton-line long"></div>
-      <div class="skeleton-line medium"></div>
-    </article>
-  `).join("");
 }
 
 function syncStatusFilterOptions(statuses, selectedValue) {
@@ -214,7 +203,7 @@ function renderTopSummary(payload) {
   summaryWaitingCount.textContent = summary.waiting_count || 0;
   summaryServicesCount.textContent = summary.services_count || 0;
   document.getElementById("summary-services-scope").textContent = payload.all_months ? "שירותים עם תוצאות בחיפוש" : "שירותים עם תוצאות בחודש";
-  resultsCountLabel.textContent = payload.visible_entry_count ?? summary.total_entries ?? 0;
+  document.getElementById("results-period").textContent = payload.all_months ? "" : payload.month_display || "";
 
   const filterParts = [payload.status_filter || "כל הסטטוסים"];
   if (payload.query_type === "project_manager" && payload.query) {
@@ -248,64 +237,77 @@ function renderSummary(payload) {
   `;
 }
 
-function renderServiceEntry(entry) {
-  return `
-    <div class="service-entry">
-      <div class="entry-name">${escapeHtml(entry.business_name || "לא צוין")}</div>
-      <div class="entry-meta">
-        <span>שירות: ${escapeHtml(entry.service_label || "-")}</span>
-        <span>סטטוס: <strong>${escapeHtml(entry.status || "לא הוגדר")}</strong></span>
-        <span>מס' הזמנה: ${escapeHtml(entry.order_id || "-")}</span>
-        <span>ח.פ: ${escapeHtml(entry.customer_id || "-")}</span>
-        <span>מנהל פרויקט: ${escapeHtml(entry.project_manager || entry.project_manager_raw || "-")}</span>
-        <span>תאריך: ${escapeHtml(entry.date_display || "-")}</span>
-        <span>מקור: ${escapeHtml(entry.sheet || "-")}</span>
-      </div>
-    </div>
-  `;
+const reportFeature = document.getElementById("report-feature");
+const reportSearch = document.getElementById("report-search");
+const reportRows = document.getElementById("report-rows");
+const reportPrev = document.getElementById("report-prev");
+const reportNext = document.getElementById("report-next");
+const reportCount = document.getElementById("report-count");
+const pageSize = 30;
+let filteredEntries = [];
+let reportPage = 0;
+
+function reportValues(entry) {
+  return [entry.date_display, entry.service_label, entry.business_name, entry.customer_id,
+    entry.order_id, entry.project_number, entry.project_manager || entry.project_manager_raw,
+    entry.status || "לא הוגדר", entry.sheet];
 }
 
-function renderResults(services) {
-  if (!Array.isArray(services) || services.length === 0) {
-    results.innerHTML = `
-      <article class="service-status-card missing empty-state-card">
-        <h3>לא נמצאו פיצ'רים</h3>
-        <p class="service-empty">לא נמצאו פיצ'רים התואמים לחיפוש שנבחר.</p>
-      </article>
-    `;
-    return;
+function renderReportPage() {
+  const start = reportPage * pageSize;
+  const end = Math.min(start + pageSize, filteredEntries.length);
+  reportRows.replaceChildren();
+  for (const entry of filteredEntries.slice(start, end)) {
+    const row = reportRows.insertRow();
+    reportValues(entry).forEach((value, index) => {
+      const cell = row.insertCell();
+      if (index === 7) {
+        const badge = document.createElement("span");
+        badge.className = "status-chip " + normalizeStatusClass(entry.status_category);
+        badge.textContent = value;
+        cell.append(badge);
+      } else {
+        cell.dir = "auto";
+        cell.textContent = value || "—";
+      }
+    });
   }
-
-  const visibleServices = services.filter((service) => service.entry_count > 0 || (Array.isArray(service.entries) && service.entries.length > 0));
-  if (!visibleServices.length) {
-    results.innerHTML = '<p class="service-empty">לא נמצאו פיצ׳רים שמתאימים לסינון.</p>';
-    return;
+  if (!filteredEntries.length) {
+    const empty = reportRows.insertRow().insertCell();
+    empty.colSpan = 9;
+    empty.textContent = "לא נמצאו פיצ'רים התואמים לסינון.";
   }
-
-  results.innerHTML = visibleServices.map((service) => {
-    const entries = Array.isArray(service.entries) ? service.entries : [];
-    const statusValue = entries[0]?.status_category || entries[0]?.status || "";
-    return `
-      <article class="service-status-card ${service.found ? "found" : "missing"}">
-        <h3>${escapeHtml(service.label || "")}</h3>
-        <p class="service-status-sheet">${escapeHtml(service.sheet || "")}</p>
-        ${service.found ? `
-          <div class="status-chip-row">
-            ${statusValue ? `<span class="status-chip ${normalizeStatusClass(statusValue)}">${escapeHtml(statusValue)}</span>` : ""}
-            <span class="status-chip other">סה"כ ${escapeHtml(service.entry_count ?? 0)}</span>
-            <span class="status-chip done">בוצע ${escapeHtml(service.done_count ?? 0)}</span>
-            <span class="status-chip waiting">ממתין ${escapeHtml(service.waiting_count ?? 0)}</span>
-          </div>
-          <div class="service-entry-list">
-            ${entries.map(renderServiceEntry).join("")}
-          </div>
-        ` : `
-          <p class="service-empty">לא נמצאו פיצ'רים תחת שירות זה במסננים שנבחרו.</p>
-        `}
-      </article>
-    `;
-  }).join("");
+  resultsCountLabel.textContent = filteredEntries.length;
+  reportCount.textContent = filteredEntries.length
+    ? `${start + 1}–${end} מתוך ${filteredEntries.length}` : "אין תוצאות";
+  reportPrev.disabled = start === 0;
+  reportNext.disabled = end >= filteredEntries.length;
+  results.querySelector(".report-scroll").scrollTop = 0;
 }
+
+function filterReport() {
+  const query = reportSearch.value.trim().toLowerCase();
+  filteredEntries = currentPayload.entries.filter(entry =>
+    (!reportFeature.value || entry.service_key === reportFeature.value) &&
+    (!query || reportValues(entry).some(value => String(value ?? "").toLowerCase().includes(query))));
+  reportPage = 0;
+  renderReportPage();
+}
+
+function renderResults(payload) {
+  reportSearch.value = "";
+  reportFeature.length = 1;
+  reportFeature.value = "";
+  const features = new Map(payload.entries.map(entry => [entry.service_key, entry.service_label]));
+  for (const [key, label] of features) reportFeature.add(new Option(label, key));
+  filterReport();
+  results.classList.remove("hidden");
+}
+
+reportFeature.addEventListener("change", filterReport);
+reportSearch.addEventListener("input", filterReport);
+reportPrev.addEventListener("click", () => { reportPage--; renderReportPage(); });
+reportNext.addEventListener("click", () => { reportPage++; renderReportPage(); });
 
 let activeLoad;
 const submitLabel = button.innerHTML;
@@ -319,7 +321,9 @@ async function loadFeatureStatuses() {
   setLoadingState(true);
   button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>טוען...</span>';
   setMessage("טוען את נתוני סטטוס הפיצ'רים...");
-  renderLoadingState();
+  results.classList.add("hidden");
+  resultsCountLabel.textContent = "…";
+  syncExportState(null);
 
   try {
     const params = buildRequestParams();
@@ -339,14 +343,18 @@ async function loadFeatureStatuses() {
     renderTopSummary(data);
     renderStatusCounters(data);
     renderSummary(data);
-    renderResults(Array.isArray(data.services) ? data.services : []);
     syncExportState(data);
-    setMessage(data.all_months ? "תוצאות החיפוש מוצגות מכל החודשים." : "הנתונים נטענו בהצלחה.");
+    renderResults(data);
+    if (data.stale_since) {
+      setMessage(`עקב מגבלת קריאה זמנית של Google Sheets מוצגים נתונים שנשמרו ב־${data.stale_since}. אפשר לרענן בעוד דקה.`, true);
+    } else {
+      setMessage(data.all_months ? "תוצאות החיפוש מוצגות מכל החודשים." : "הנתונים נטענו בהצלחה.");
+    }
   } catch (err) {
     if (controller.signal.aborted) return;
     statusCounterGrid.innerHTML = "";
     summaryGrid.innerHTML = "";
-    results.innerHTML = "";
+    resultsCountLabel.textContent = "0";
     syncExportState(null);
     setMessage(err.message || "אירעה שגיאה בטעינת נתוני הפיצ'רים", true);
   } finally {
