@@ -69,3 +69,114 @@ function dailyFeaturesReport() {
     lock.releaseLock();
   }
 }
+
+// דוח סטטוס חודשי מכל הגיליונות, כולל שישי ושבת.
+const STATUS_REPORT_SHEETS = [
+  // שם גיליון, פיצ'ר, עמודת תאריך, עמודת סטטוס, חודש לפני יום
+  ["SMS", "SMS", 7, 8, false],
+  ["הקלטת פתיח - אולפן", "הקלטת פתיח", 7, 9, false],
+  ["שירות מענה - בוט", "שירות מענה - בוט", 7, 8, false],
+  ["שירות מענה - אנושי", "שירות מענה - אנושי", 15, 8, true],
+  ["m2f / f2m", "m2f / f2m", 7, 8, false],
+  ["איחסון הקלטות", "איחסון הקלטות", 7, 8, false]
+];
+
+function installDailyStatusReport() {
+  requireDailySender_();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  for (const [name] of STATUS_REPORT_SHEETS) {
+    if (!ss.getSheetByName(name)) throw new Error("גיליון חסר: " + name);
+  }
+  const handler = "dailyStatusReport";
+  if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === handler))
+    ScriptApp.newTrigger(handler).timeBased().everyMinutes(1).create();
+  console.log("דוח סטטוס פיצ'רים פעיל בכל יום בשעה 18:00 לפי שעון ישראל");
+}
+
+function statusReportDay_(value, monthFirst) {
+  const text = value.trim().split(/[T\s]/)[0];
+  let year, month, day;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    [year, month, day] = text.split("-").map(Number);
+  } else {
+    if (!/^\d{1,2}[./-]\d{1,2}[./-](\d{2}|\d{4})$/.test(text)) return "";
+    [day, month, year] = text.split(/[./-]/).map(Number);
+    if (year < 100) year += 2000;
+    if (month > 12 || (monthFirst && day <= 12)) [day, month] = [month, day];
+  }
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) return "";
+  return date.toISOString().slice(0, 10);
+}
+
+function statusReportRows_(ss, month) {
+  const rows = [];
+  for (const [name, label, dateCol, statusCol, monthFirst] of STATUS_REPORT_SHEETS) {
+    const sheet = ss.getSheetByName(name);
+    if (!sheet) throw new Error("גיליון חסר: " + name);
+    const count = sheet.getLastRow() - 1;
+    if (count < 1) continue;
+    const values = sheet.getRange(2, 1, count, Math.max(dateCol, statusCol)).getDisplayValues();
+    for (const row of values) {
+      const day = statusReportDay_(row[dateCol - 1], monthFirst);
+      if (day.slice(0, 7) !== month) continue;
+      rows.push([day, label, row[0], row[1], row[4], row[3], row[5],
+        row[statusCol - 1].trim() || "לא הוגדר", name]);
+    }
+  }
+  rows.sort((a, b) => b[0].localeCompare(a[0]) || b[1].localeCompare(a[1], "he") || b[2].localeCompare(a[2], "he"));
+  for (const row of rows) row[0] = row[0].split("-").reverse().join("/");
+  rows.unshift(["תאריך", "פיצ'ר", "שם לקוח", "ח.פ לקוח", "מס' הזמנה", "מס' פרויקט", "מנהל פרויקט", "סטטוס", "מקור"]);
+  return rows;
+}
+
+function statusReportExcel_(rows, day) {
+  const file = SpreadsheetApp.create("Nimbus-Feature-Status-" + day, Math.max(2, rows.length), rows[0].length);
+  try {
+    const tab = file.getSheets()[0].setName("סטטוס פיצ'רים");
+    tab.setRightToLeft(true);
+    tab.setFrozenRows(1);
+    const range = tab.getRange(1, 1, rows.length, rows[0].length);
+    range.setNumberFormat("@").setValues(rows.map(row => row.map(v => v.startsWith("=") ? "'" + v : v)));
+    tab.getRange(1, 1, 1, rows[0].length).setBackground("#112b48").setFontColor("#ffffff").setFontWeight("bold");
+    if (rows.length > 1) range.createFilter();
+    tab.autoResizeColumns(1, rows[0].length);
+    SpreadsheetApp.flush();
+    const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const url = "https://www.googleapis.com/drive/v3/files/" + file.getId() + "/export?mimeType=" + encodeURIComponent(mime);
+    const blob = UrlFetchApp.fetch(url, {headers: {Authorization: "Bearer " + ScriptApp.getOAuthToken()}}).getBlob();
+    if (blob.getContentType() !== mime) throw new Error("ייצוא דוח הסטטוסים נכשל");
+    return blob.setName("Nimbus-Feature-Status-" + day + ".xlsx");
+  } finally {
+    DriveApp.getFileById(file.getId()).setTrashed(true);
+  }
+}
+
+function dailyStatusReport() {
+  const now = new Date();
+  const local = Utilities.formatDate(now, "Asia/Jerusalem", "yyyy-MM-dd HH");
+  if (Number(local.slice(11)) < 18) return;
+  const day = local.slice(0, 10);
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty("dailyStatusSent") === day) return;
+  requireDailySender_();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return;
+  try {
+    if (props.getProperty("dailyStatusSent") === day) return;
+    if (Number(props.getProperty("dailyStatusRetryAt")) > now.getTime()) return;
+    props.setProperty("dailyStatusRetryAt", String(now.getTime() + 5 * 60000));
+    const rows = statusReportRows_(SpreadsheetApp.getActiveSpreadsheet(), day.slice(0, 7));
+    const period = day.slice(5, 7) + "/" + day.slice(0, 4);
+    MailApp.sendEmail({
+      to: "ayelet.potash@gmail.com,hana.Ohana@hot.net.il",
+      subject: "Nimbus 360 | דוח סטטוס פיצ'רים לחודש " + period + " | " + day,
+      body: "שלום איילת וחנה,\n\nמצורף דוח סטטוס הפיצ'רים לחודש " + period +
+        " נכון ליום " + day.split("-").reverse().join("/") + ".\nמספר הרשומות בדוח: " + (rows.length - 1) + ".\n\nNimbus 360",
+      attachments: [statusReportExcel_(rows, day)]
+    });
+    props.setProperty("dailyStatusSent", day);
+  } finally {
+    lock.releaseLock();
+  }
+}
