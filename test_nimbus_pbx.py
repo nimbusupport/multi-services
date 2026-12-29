@@ -56,6 +56,9 @@ class LocalPbxTest(TestCase):
         for value in ("פרטי מרכזייה", "cdruser@1234.example", "27/12/2026 14:30",
                       "Test User", "200", "201", "סיסמה חסרה", "data-pbx-target"):
             self.assertIn(value, html)
+        self.assertIn('data-pbx-target="200" aria-label="הצגת סיסמה עבור שלוחה 200"', html)
+        self.assertNotIn('data-pbx-target="201"', html)
+        self.assertIn('class="pbx-eye-slash"', html)
         self.assertNotIn("test-cdr-secret", html)
         self.assertNotIn("test-ext-secret", html)
         self.assertNotIn("password", nimbus_pbx.overview(self.sample))

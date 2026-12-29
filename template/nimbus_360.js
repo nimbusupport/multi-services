@@ -379,7 +379,7 @@
       if (copy) copy.disabled = false;
       if (!active) return;
       active.parentElement.querySelector("code").textContent = "••••••••";
-      active.textContent = "הצגה";
+      active.querySelector("span").textContent = "הצגה";
       active.setAttribute("aria-pressed", "false");
       active.disabled = false;
       active = null;
@@ -430,7 +430,7 @@
         }
         button.parentElement.querySelector("code").textContent = data.password;
         button.setAttribute("aria-pressed", "true");
-        button.textContent = "הסתרה";
+        button.querySelector("span").textContent = "הסתרה";
         button.disabled = false;
         timer = setTimeout(hide, 20000);
       } catch {
