@@ -35,7 +35,7 @@ def revisions(request):
 def sync_feature_sheets(request, *, dry_run=False, preview=()):
     from app import (BOT_SHEET_NAME, HUMAN_SERVICE_SHEET_NAME, RECORDING_OPENING_SHEET_NAME,
                      SPREADSHEET_ID, get_gspread_client)
-    from services import nimbus_bot_sync as answering, nimbus_recording_sync as studio, nimbus_sms_sheet, nimbus_f2m
+    from services import nimbus_bot_sync as answering, nimbus_recording_sync as studio, nimbus_sms_sheet, nimbus_f2m, nimbus_storage
 
     # Recheck all orders even after an interrupted export or a late project assignment.
     snapshots = {row["order_id"]: row for row in nimbus_sms_sheet.snapshots(request)}
@@ -62,6 +62,9 @@ def sync_feature_sheets(request, *, dry_run=False, preview=()):
         print(f"{label} {action}: {counts[label]}", flush=True)
     counts["f2m"] = nimbus_f2m.sync(book, snapshots.values(), dry_run=dry_run, request=request)
     print(f"F2M {action}: {counts['f2m']}", flush=True)
+    counts.update(nimbus_storage.sync(book, snapshots.values(), dry_run=dry_run, request=request))
+    for service in nimbus_storage.SHEETS:
+        print(f"{service} {action}: {counts[service]}", flush=True)
     counts["sms"] = nimbus_sms_sheet.sync(book, list(snapshots.values()), dry_run=dry_run, refresh_agents=True)
     print(f"SMS {action}: {counts['sms']}", flush=True)
     return counts

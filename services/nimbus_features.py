@@ -16,6 +16,7 @@ SERVICES = {
     "human": {"HOT-000054"},
     "f2m": {"HOT-000048"},
     "storage": {"HOT-000051", "HOT-000052", "HOT-000053"},
+    "call_recording": {"HOT-000050"},
 }
 SMS_SELECT = ",".join([
     "id", "order_id", "order_number", "customer_domain", f"receipts:{STATUS}(*)",
@@ -61,18 +62,22 @@ def with_status(card, receipts):
     return {**card, "features": features}
 
 
-def service_items(request, number, service):
+def service_items(request, number, service, *, project=None):
     key = order_key(number)
     if not key:
         return []
     variants = sorted({key, key.zfill(5), str(number).strip().split("-")[-1]})
     rows = request("GET", inbox.TABLE, params={
         "order_suffix": f"in.({','.join(variants)})",
-        "select": f"order_id,features:card->features,receipts:{STATUS}(feature_key)",
+        "select": f"order_id,order_number,project:card->>project_number,features:card->features,receipts:{STATUS}(feature_key)",
     }).json()
     if len(rows) != 1:
         return []
     row = rows[0]
+    if project and row.get("project") and str(row["project"]).strip() != project:
+        return []
+    if str(number).upper().startswith("ORD-") and row.get("order_number") != str(number).upper():
+        return []
     done = {receipt["feature_key"] for receipt in row.get("receipts") or []}
     return [
         {"order_id": row["order_id"], "feature_key": item_key, "name": item.get("name") or item.get("sku")}

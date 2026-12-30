@@ -43,6 +43,7 @@ from dotenv import load_dotenv
 from flask import session, redirect, url_for
 from services import nimbus_bot_sync, nimbus_features, nimbus_forms, nimbus_order_inbox, nimbus_recording_sync
 from services import nimbus_recordings, nimbus_reports, nimbus_sms_sheet, nimbus_f2m, sms_lookup
+from services import nimbus_storage
 from services import nimbus_pbx
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
@@ -127,6 +128,9 @@ CGR_COL_DATE = 4    # D
 CGR_COL_USED = 5    # E (checkbox)
 
 FEATURE_REPORT_SERVICES = {
+    **{service: {"label": title, "sheet": title, "status_col": 8, "date_col": 9,
+                 "date_order": "dmy", "status_value": "בוצע"}
+       for service, title in nimbus_storage.SHEETS.items()},
     "f2m": {
         "label": "שליחת פקס למייל F2M",
         "sheet": F2M_SHEET_NAME,
@@ -169,6 +173,12 @@ FEATURE_REPORT_SERVICES = {
 }
 
 FEATURE_STATUS_SERVICES = [
+    {
+        "key": "call_recording", "label": "שלוחות מוקלטות",
+        "sheet": nimbus_storage.SHEETS["call_recording"],
+        "business_col": 1, "customer_col": 2, "order_col": 5, "project_manager_col": 6,
+        "status_col": 8, "notes_col": 11, "date_col": 7, "date_order": "dmy",
+    },
     {
         "key": "sms",
         "label": "SMS",
@@ -7190,7 +7200,7 @@ def count_sheet_feature_by_month(config, start_month, end_month, spreadsheet, sm
 
         done_date = parse_report_date(date_value, config.get("date_order", "mdy"))
         # F2M column I is filled only after Apps Script sends the instructions.
-        if config["sheet"] == F2M_SHEET_NAME and not done_date and len(row) > 16:
+        if config["sheet"] in (F2M_SHEET_NAME, *nimbus_storage.SHEETS.values()) and not done_date and len(row) > 16:
             done_date = parse_report_date(row[16], "mdy")
         if not done_date:
             continue
@@ -7200,9 +7210,13 @@ def count_sheet_feature_by_month(config, start_month, end_month, spreadsheet, sm
             totals[month_value] += 1
             if details is not None:
                 agent, domain = (12, 18) if config["sheet"] in (BOT_SHEET_NAME, F2M_SHEET_NAME) else (11, 16)
+                if config["sheet"] == RECORDING_STORAGE_SHEET_NAME:
+                    agent, domain = 12, None
+                elif config["sheet"] == nimbus_storage.SHEETS["call_recording"]:
+                    agent, domain = 11, 13
                 details.append(completed_row(done_date, config["label"], row,
                                              agent=row[agent] if len(row) > agent else "",
-                                             domain=row[domain] if len(row) > domain else ""))
+                                             domain=row[domain] if domain is not None and len(row) > domain else ""))
 
     return totals
 
@@ -8300,7 +8314,7 @@ CANCELLATION_SKUS = {
     RECORDING_STORAGE_SHEET_NAME: nimbus_features.SERVICES["storage"],
     RECORDING_OPENING_SHEET_NAME: nimbus_features.SERVICES["recording"],
     "- אולפן": nimbus_features.SERVICES["recording"],
-    "שלוחות מוקלטות": {"HOT-000050"},
+    "שלוחות מוקלטות": nimbus_features.SERVICES["call_recording"],
     SHEET_NAME: nimbus_forms.SMS_SKUS,
 }
 
@@ -8711,6 +8725,24 @@ def nimbus_answering_sync_cron(human):
         app.logger.warning("Nightly Nimbus sync failed for %s: %s", sheet_name, type(exc).__name__)
         return jsonify({"ok": False, "message": "Answering service sync failed"}), 502
     return jsonify({"ok": True, **result})
+
+
+def invalidate_storage_reports():
+    invalidate_feature_report_cache()
+    invalidate_dashboard_waiting_total_cache()
+    with FEATURE_STATUS_LOCK:
+        FEATURE_STATUS_CACHE.pop("features", None)
+
+
+@app.get("/api/cron/nimbus-storage-sync")
+def nimbus_storage_sync_cron():
+    response = nimbus_nightly_sync_guard()
+    if response is not None:
+        return response
+    book = get_gspread_client().open_by_key(SPREADSHEET_ID)
+    added = nimbus_storage.sync(book, nimbus_sms_sheet.snapshots(_supabase_request), request=_supabase_request)
+    invalidate_storage_reports()
+    return jsonify(ok=True, added=added)
 
 
 @app.get("/api/cron/nimbus-f2m-sync")
@@ -12122,42 +12154,16 @@ def get_f2m_customers(include_domains=False):
 
 
 def get_recording_storage_customers(include_domains=False):
-
-    client = get_gspread_client()
-    ws = client.open_by_key(SPREADSHEET_ID).worksheet(RECORDING_STORAGE_SHEET_NAME)
-
-    data = ws.get_all_values()
-    customers = []
-
-    if not data or len(data) < 2:
-        return customers
-
-    domain_by_order_id = {}
-
-    for i, row in enumerate(data[1:], start=2):
-        name = row[0].strip() if len(row) >= 1 else ""
-        order_id = row[4].strip() if len(row) >= 5 else ""
-        status = row[7].strip() if len(row) >= 8 else ""
-        storage_size = row[9].strip() if len(row) >= 10 else ""
-
-        if is_done_status(status) or status == STATUS_NOT_INTERESTED:
-            continue
-
-        domain = ""
-        if include_domains and order_id:
-            if order_id not in domain_by_order_id:
-                domain_by_order_id[order_id] = get_domain_from_crm(order_id)
-            domain = domain_by_order_id[order_id]
-
-        customers.append({
-            "row": i,
-            "name": name,
-            "order_id": order_id,
-            "domain": domain,
-            "storage_size": storage_size or "\u05d1\u05dc\u05d9 \u05e0\u05e4\u05d7",
-            "status": status or STATUS_PENDING
-        })
-
+    book = get_gspread_client().open_by_key(SPREADSHEET_ID)
+    customers = [entry for service, title in nimbus_storage.SHEETS.items()
+                 for entry in reversed(list(nimbus_storage.queue(book.worksheet(title).get("A:N"), service)))]
+    if include_domains and customers and supabase_ticketing_enabled():
+        try:
+            domains = nimbus_bot_sync.pending_domains(_supabase_request, (c["order_id"] for c in customers))
+            for customer in customers:
+                customer["domain"] = domains.get(customer["order_id"]) or customer["domain"]
+        except (requests.RequestException, RuntimeError, ValueError) as exc:
+            app.logger.warning("Recording domain lookup failed: %s", type(exc).__name__)
     return customers
 
 
@@ -12232,7 +12238,7 @@ def recording_storage_data():
         return redirect(url_for("login"))
 
     register_service_activity("recording_storage")
-    customers = get_recording_storage_customers(include_domains=False)
+    customers = get_recording_storage_customers(include_domains=True)
 
     return jsonify({
         "count": len(customers),
@@ -12329,12 +12335,30 @@ def recording_storage_done():
     payload = request.get_json(silent=True) or {}
     row = payload.get("row")
 
-    if not isinstance(row, int) or row < 2:
+    service = payload.get("service")
+    if not isinstance(row, int) or row < 2 or not isinstance(service, str) or service not in nimbus_storage.SHEETS:
         return jsonify({"ok": False, "message": "Invalid row"}), 400
 
     client = get_gspread_client()
-    ws = client.open_by_key(SPREADSHEET_ID).worksheet(RECORDING_STORAGE_SHEET_NAME)
-    complete_sheet_feature(ws, row, COL_STATUS, STATUS_DONE, "storage")
+    ws = client.open_by_key(SPREADSHEET_ID).worksheet(nimbus_storage.SHEETS[service])
+    values = ws.get(f"A{row}:J{row}")
+    current = next(nimbus_storage.queue([[], *values], service), None)
+    if not current or any(current[k] != payload.get(k) for k in ("order_id", "project", "detail", "name")):
+        return jsonify(ok=False, message="השורה השתנתה, יש לרענן את הרשימה"), 409
+    items = []
+    if supabase_ticketing_enabled():
+        items = nimbus_features.service_items(_supabase_request, current["order_id"], service, project=current["project"])
+        if service == "storage":
+            size = nimbus_storage.size_key(current["detail"])
+            if size or len(items) > 1:
+                items = [i for i in items if nimbus_storage.SIZES.get(i["feature_key"].split(":")[0]) == size]
+    now = datetime.now(nimbus_recording_sync.ISRAEL)
+    ws.batch_update([
+        {"range": f"H{row}:I{row}", "values": [[STATUS_DONE, now.strftime("%d/%m/%Y")]]},
+        {"range": f"Q{row}", "values": [[now.strftime("%m/%d/%Y")]]},
+    ], raw=True)
+    invalidate_storage_reports()
+    nimbus_features.mark_service(_supabase_request, items)
 
     return jsonify({"ok": True})
 

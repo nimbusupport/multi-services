@@ -78,7 +78,8 @@ const STATUS_REPORT_SHEETS = [
   ["שירות מענה - בוט", "שירות מענה - בוט", 7, 8, 11, false],
   ["שירות מענה - אנושי", "שירות מענה - אנושי", 15, 8, 11, true],
   ["m2f / f2m", "m2f / f2m", 7, 8, 11, false],
-  ["איחסון הקלטות", "איחסון הקלטות", 7, 8, 11, false]
+  ["איחסון הקלטות", "איחסון הקלטות", 7, 8, 11, false],
+  ["שלוחות מוקלטות", "שלוחות מוקלטות", 7, 8, 11, false]
 ];
 
 function installDailyStatusReport() {
@@ -179,7 +180,7 @@ function dailyStatusReport() {
     MailApp.sendEmail({
       to: "ayelet.potash@gmail.com,hana.Ohana@hot.net.il",
       subject: "Nimbus 360 | דוח סטטוס פיצ'רים לחודש " + period + " | " + day,
-      body: "שלום איילת וחנה,\n\nמצורף דוח סטטוס הפיצ'רים לחודש " + period +
+      body: "שלום,\n\nמצורף דוח סטטוס הפיצ'רים לחודש " + period +
         " נכון ליום " + day.split("-").reverse().join("/") + ".\nמספר הרשומות בדוח: " + (rows.length - 1) + ".\n\nNimbus 360",
       attachments: [statusReportExcel_(rows, day)]
     });

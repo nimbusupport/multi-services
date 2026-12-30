@@ -201,6 +201,18 @@ assert.deepEqual(cancelRows.slice(-2).map(r=>r[4]),["לא מעוניין","מב�
 assert.equal(cancelRows.at(-1)[11],"הערה");
 assert.equal(cancelRows.at(-1)[13],"sales@example.com");
 
+for (const title of ["שלוחות מוקלטות", "איחסון הקלטות"]) {
+  botSheet.getName=()=>title;
+  botData.splice(1);
+  const before = cancelRows.length;
+  for (const [i,status] of ["בוטל","בוצע","לא מעוניין","מבוטל","נשלחה הודעה",""].entries())
+    botData.push(["שם","1","050","9",String(9100+i),"","",status,"","2","הערה","sales@example.com"]);
+  ctx.sweepRecordingServices_(botSheet);
+  ctx.tryMoveToCancel_(botSheet,4,"חוסר תזוזה 7 ימים (סטטוס נשלחה הודעה)");
+  assert.deepEqual(botData.slice(1).map(r=>r[7]),["בוצע","מבוטל","נשלחה הודעה",""]);
+  assert.deepEqual(cancelRows.slice(before).map(r=>[r[4],r[5]]),[["לא מעוניין",title],["בוטל",title]]);
+}
+
 for (const alias of [" Nir.Cohen@hot.net.il ", "nir.cohen@hot.net.i", "כהן, ניר", "ניר כהן"])
   assert.equal(ctx.cleanAgent_(alias), "ניר כהן");
 assert.equal(ctx.cancellationAgent_("SMS",agents,["30/12/23","Nisim.Abo.Sheh@hot.net.il"]), "ניסים אבו שאח");

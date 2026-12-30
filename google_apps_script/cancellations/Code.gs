@@ -346,11 +346,41 @@ function sweepHuman_(sheet, first = 2, last = sheet.getLastRow()) {
   }
 }
 
+const RECORDING_SERVICES = ["שלוחות מוקלטות", "איחסון הקלטות"];
+const RECORDING_CANCEL_STATUSES = ["בוטל", "לא מעוניין"];
+
+function sweepRecordingServices_(sheet, first = 2, last = sheet.getLastRow(), edited = false) {
+  if (!RECORDING_SERVICES.includes(sheet.getName()) || last < first) return;
+  const headers = getHeaderMap_(sheet);
+  if (headers[STATUS_HEADER] !== 8 || headers["מס הזמנה נימבוס"] !== 5) return;
+  const rows = sheet.getRange(first, 5, last - first + 1, 4).getDisplayValues();
+  const now = new Date();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const status = rows[i][3].trim();
+    if (!rows[i][0].trim()) continue;
+    const row = first + i;
+    if (RECORDING_CANCEL_STATUSES.includes(status)) {
+      tryMoveToCancel_(sheet, row, status);
+    } else if (edited) {
+      if (headers[STATUS_CHANGED_AT_HEADER] === 17) sheet.getRange(row, 17).setValue(now);
+      if (status === "בוצע" && headers["תאריך ביצוע"] === 9) {
+        const date = sheet.getRange(row, 9);
+        if (!date.getValue()) date.setNumberFormat("dd/MM/yyyy").setValue(now);
+      }
+    }
+  }
+}
+
 function handleOnEdit(e) {
   if (!e || !e.range) return;
 
   const sheet = e.range.getSheet();
   const name = sheet.getName();
+  if (RECORDING_SERVICES.includes(name)) {
+    if (e.range.getColumn() <= 8 && e.range.getLastColumn() >= 8)
+      sweepRecordingServices_(sheet, Math.max(2, e.range.getRow()), Math.min(sheet.getLastRow(), e.range.getLastRow()), true);
+    return;
+  }
   if (name === HUMAN_SHEET && e.range.getColumn() <= 8 && e.range.getLastColumn() >= 8 &&
       (e.range.getNumRows() > 1 || e.range.getColumn() !== 8 || HUMAN_STATUSES.includes(String(e.range.getValue()).trim()))) {
     sweepHuman_(sheet, Math.max(2,e.range.getRow()), e.range.getLastRow());
@@ -458,6 +488,7 @@ function timeDailySweep() {
     const now = Date.now();
 
     s.RELEVANT_SHEETS.forEach(shName => {
+      if (RECORDING_SERVICES.includes(shName)) return;
       const sh = ss.getSheetByName(shName);
       if (!sh) return;
 
@@ -606,6 +637,11 @@ function tryMoveToCancel_(sourceSheet, row1Based, reason) {
     if (sheetName === "SMS" && statusVal === NIMBUS_NO_TEXT) return;
     // 🔹 Custom logic per sheet
     switch (sheetName) {
+      case "שלוחות מוקלטות":
+      case "איחסון הקלטות":
+        if (statusCol !== 8 || !RECORDING_CANCEL_STATUSES.includes(statusVal) || statusVal !== reason) return;
+        allowedStatuses = RECORDING_CANCEL_STATUSES;
+        break;
       case HUMAN_SHEET:
         if (statusCol !== 8 || (HUMAN_STATUSES.includes(reason) && reason !== statusVal)) return;
         allowedStatuses = HUMAN_STATUSES;
@@ -685,9 +721,9 @@ function tryMoveToCancel_(sourceSheet, row1Based, reason) {
 
     const cancelSheet = ensureCancelSheet_();
     const key = nimbusOrderKey_(outputRow[3]);
-    if (!key && botCancellation) return;
+    if (!key && (botCancellation || RECORDING_SERVICES.includes(sheetName))) return;
     const last = cancelSheet.getLastRow();
-    if ((botCancellation || sheetName === HUMAN_SHEET) && key && last > 1 && cancelSheet.getRange(2,3,last-1,4).getDisplayValues().some(
+    if ((botCancellation || sheetName === HUMAN_SHEET || RECORDING_SERVICES.includes(sheetName)) && key && last > 1 && cancelSheet.getRange(2,3,last-1,4).getDisplayValues().some(
       ([project,order,,source]) => source.trim() === sheetName && nimbusOrderKey_(order) === key &&
         (!project || !outputRow[2] || project.trim() === String(outputRow[2]).trim())
     )) return;
@@ -1174,6 +1210,10 @@ function previewNimbusCancellations() {
 }
 
 function smsNightlyMaintenance() {
+  for (const name of RECORDING_SERVICES) {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+    if (sheet) sweepRecordingServices_(sheet);
+  }
   const bot = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(BOT_CANCEL_SHEET);
   if (bot) sweepBotNoAnswer_(bot);
   const human = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(HUMAN_SHEET);

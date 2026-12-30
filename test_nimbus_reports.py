@@ -262,7 +262,7 @@ class NimbusReportTests(unittest.TestCase):
         self.assertIn("הערה ראשונה", csv.get_data(as_text=True))
         self.assertNotIn("לא להצגה", csv.get_data(as_text=True))
         self.batch.assert_called_once()
-        self.assertEqual(len(self.batch.call_args.args[1]), 6)
+        self.assertEqual(len(self.batch.call_args.args[1]), 7)
         self.assertIn("'SMS'!A:R", self.batch.call_args.args[1])
         self.assertIn(f"'{app.HUMAN_SERVICE_SHEET_NAME}'!A:R", self.batch.call_args.args[1])
         self.book.worksheet.assert_not_called()
@@ -307,7 +307,7 @@ class NimbusReportTests(unittest.TestCase):
         for number in ("905", "906"):
             found = app.build_feature_status_dashboard("2026-10", number, "order_id", sheet_month=True)
             self.assertEqual(len(found["entries"]), 1)
-        self.assertEqual([len(call.args[1]) for call in self.batch.call_args_list], [6, 1])
+        self.assertEqual([len(call.args[1]) for call in self.batch.call_args_list], [7, 1])
         self.book.worksheet.assert_not_called()
 
     def test_sms_sheet_cannot_create_or_override_forms_orders(self):

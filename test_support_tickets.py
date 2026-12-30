@@ -853,7 +853,7 @@ class SupportTicketsTestCase(unittest.TestCase):
             def __init__(self, rows):
                 self.rows = rows
 
-            def get_all_values(self):
+            def get(self, cell_range):
                 return self.rows
 
         class FakeSpreadsheet:
@@ -871,6 +871,7 @@ class SupportTicketsTestCase(unittest.TestCase):
                 return FakeSpreadsheet(self.worksheets)
 
         worksheets = {
+            "שלוחות מוקלטות": [],
             self.app_module.RECORDING_STORAGE_SHEET_NAME: [
                 ["name", "id", "", "", "order_id", "", "", "status", "", "storage_size"],
                 ["Active Customer", "123", "", "", "1001", "", "", "ממתין", "", "50GB"],

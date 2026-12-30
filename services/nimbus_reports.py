@@ -11,10 +11,11 @@ from services.nimbus_recording_sync import ISRAEL, order_key
 SERVICE_KEYS = {
     "recording": "recording_opening", "bot": "bot", "human": "human_service",
     "storage": "recording_storage", "f2m": "f2m",
+    "call_recording": "call_recording",
 }
 SKU_SERVICE = {sku: SERVICE_KEYS[name] for name, skus in features.SERVICES.items() for sku in skus}
 SKU_SERVICE.update(dict.fromkeys(forms.SMS_SKUS, "sms"))
-NIMBUS_ONLY = {"HOT-000050": "call_recording", "HOT-000488": "background_music"}
+NIMBUS_ONLY = {"HOT-000488": "background_music"}
 SKU_SERVICE.update(NIMBUS_ONLY)
 CARD_SELECT = ",".join((
     "id", "order_id", "order_number", "business_id:card->>business_id",

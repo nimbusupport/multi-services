@@ -71,12 +71,16 @@ async function loadRecordingStorageCustomers() {
 
   empty.style.display = "none";
 
+  const lookups = [];
   data.customers.forEach((customer) => {
     const tr = document.createElement("tr");
+    const key = customer.service + "-" + customer.row;
+    const extensions = customer.service === "call_recording";
     tr.innerHTML = `
-      <td>${escapeHtml(customer.name)}</td>
-      <td class="domain-cell" id="domain-${Number(customer.row)}">...</td>
-      <td>${escapeHtml(customer.storage_size || "בלי נפח")}</td>
+      <td>${escapeHtml(customer.name)}<br><small>הזמנה ${escapeHtml(customer.order_id)}</small></td>
+      <td class="domain-cell" id="domain-${escapeHtml(key)}">${escapeHtml(customer.domain || "...")}</td>
+      <td>${extensions ? "שלוחות מוקלטות" : "אחסון הקלטות"}<br>
+        ${escapeHtml(extensions ? customer.detail || "—" : customer.storage_size)}</td>
       <td>
         <button class="status-btn waiting" type="button" data-row="${Number(customer.row)}">
           ${escapeHtml(customer.status || "ממתין")}
@@ -84,18 +88,24 @@ async function loadRecordingStorageCustomers() {
       </td>
     `;
     tbody.appendChild(tr);
-    loadDomainByOrder(customer.order_id, customer.row);
-  });
-
-  document.querySelectorAll(".status-btn").forEach((btn) => {
+    if (!customer.domain) lookups.push([customer.order_id, key]);
+    const btn = tr.querySelector(".status-btn");
     btn.addEventListener("click", function () {
       pendingRecordingStorageDone = {
-        row: parseInt(this.dataset.row, 10),
+        customer,
         buttonEl: this,
       };
+      document.getElementById("recording-storage-selection").textContent =
+        [customer.name, customer.order_id, extensions ? "שלוחות מוקלטות" : "אחסון הקלטות", customer.detail]
+          .filter(Boolean).join(" · ");
       document.getElementById("recording-storage-confirm-modal").style.display = "flex";
     });
   });
+  // Bound requests to the CRM even when many legacy rows have no domain.
+  async function loadNextDomain() {
+    while (lookups.length) await loadDomainByOrder(...lookups.shift());
+  }
+  await Promise.all(Array.from({length: 4}, loadNextDomain));
 }
 
 async function confirmRecordingStorageDone() {
@@ -111,7 +121,7 @@ async function confirmRecordingStorageDone() {
     const res = await fetch("/recording-storage-done", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ row: task.row }),
+      body: JSON.stringify(task.customer),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) {
@@ -123,6 +133,9 @@ async function confirmRecordingStorageDone() {
     btn.innerText = "בוצע";
     setTimeout(() => {
       btn.closest("tr").remove();
+      const remaining = document.getElementById("customers-body").rows.length;
+      document.getElementById("waiting-count").innerText = remaining;
+      if (!remaining) document.getElementById("empty-message").style.display = "block";
     }, 500);
   } catch (err) {
     btn.disabled = false;
