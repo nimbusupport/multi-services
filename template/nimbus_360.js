@@ -4,6 +4,7 @@
   const endpoint = main.dataset.endpoint;
   const table = byId("customer-table");
   const customerControls = byId("customer-controls");
+  const customerMenu = byId("customer-menu");
   const results = byId("customer-results");
   const rows = byId("customer-rows");
   const searchRows = byId("search-rows");
@@ -741,6 +742,7 @@
   }
 
   function updateList() {
+    customerMenu.querySelector("span").hidden = !query && !filtersActive();
     if (query) {
       updateSearch();
       return;
@@ -885,11 +887,24 @@
     }
   });
 
+  function toggleCustomerMenu(open) {
+    customerMenu.setAttribute("aria-expanded", String(open));
+    customerControls.scrollTop = 0;
+    if (!open) customerMenu.focus({ preventScroll: true });
+  }
+  customerMenu.addEventListener("click", () => {
+    toggleCustomerMenu(customerMenu.getAttribute("aria-expanded") !== "true");
+  });
+  customerControls.addEventListener("keydown", event => {
+    if (event.key === "Escape" && customerMenu.offsetWidth) toggleCustomerMenu(false);
+  });
   search.addEventListener("submit", (event) => {
     event.preventDefault();
     searchRequest?.abort();
     searchRequest = null;
     query = input.value.trim();
+    if (query && customerMenu.offsetWidth) toggleCustomerMenu(false);
+    customerMenu.querySelector("span").hidden = !query && !filtersActive();
     queryField = searchField.value;
     exactMatches = [];
     searchError = null;

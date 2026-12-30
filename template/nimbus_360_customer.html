@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>כרטיס לקוח | Nimbus 360 Central</title>
   <link rel="icon" type="image/jpeg" href="/favicon/favicon.jpg">
-  <link rel="stylesheet" href="{{ url_for('static', filename='nimbus_360.css') }}?v=20261229-1">
+  <link rel="stylesheet" href="{{ url_for('static', filename='nimbus_360.css') }}?v=20261230-1">
   <script src="{{ url_for('static', filename='nimbus_360.js') }}?v=20261229-1" defer></script>
 </head>
 <body>
@@ -56,7 +56,7 @@
     <div class="pbx-secret">
       {% if available %}
         <code dir="ltr">••••••••</code>
-        {% if pbx_can_reveal %}
+        {% if pbx_can_reveal or (target != 'cdruser' and pbx_can_view_extension) %}
           <button type="button" data-pbx-target="{{ target }}" aria-label="הצגת סיסמה עבור {{ label }}" aria-pressed="false">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
@@ -164,12 +164,22 @@
                 {% if item.quantity is not none %}<bdi data-copy-part>{{ item.quantity }}</bdi>{% else %}—{% endif %}
               </td>
               {% if show_features %}
+              {% set cancellation = cancellations.get(item.sku|trim|upper) if cancellations and not item.completed else none %}
               <td data-label="סטטוס">
+                {% if cancellation %}
+                <span data-feature-status class="status is-cancelled">בוטל</span>
+                <div class="cancellation-details">
+                  {% if cancellation.status %}<div>{{ cancellation.status }}</div>{% endif %}
+                  {% if cancellation.reason and cancellation.reason != cancellation.status %}<div>{{ cancellation.reason }}</div>{% endif %}
+                  {% if cancellation.date %}<bdi dir="ltr">{{ cancellation.date }}</bdi>{% endif %}
+                </div>
+                {% else %}
                 <span data-feature-status class="status{% if item.completed %} is-active{% endif %}">{{ 'בוצע' if item.completed else (studio_status or 'ממתין') if item.sku|upper in recording_skus else 'ממתין' }}</span>
+                {% endif %}
               </td>
               <td class="card-item-action-cell">
                 <div class="card-item-actions">
-                  {% if export_order and item.recording_export_sku %}
+                  {% if export_order and item.recording_export_sku and not cancellation %}
                     <button type="button" class="recording-export" data-recording-export="{{ url_for('nimbus_360_recording_export', order_number=export_order, sku=item.recording_export_sku) }}">
                       הוספה לגיליון אולפן
                     </button>
@@ -262,7 +272,7 @@
       </section>
       {% if pbx_enabled %}
       <section id="card-pbx-body" class="card-order-body" aria-labelledby="card-pbx-toggle" hidden
-               {% if pbx and pbx_can_reveal %}data-url="{{ url_for('nimbus_pbx_password', order_number=card.order_number) }}" data-run-id="{{ pbx.run_id }}"{% endif %}>
+               {% if pbx and pbx_can_view_extension %}data-url="{{ url_for('nimbus_pbx_password', order_number=card.order_number) }}" data-run-id="{{ pbx.run_id }}"{% endif %}>
         {% if pbx_error %}
           <p role="alert">לא ניתן לטעון את פרטי המרכזייה כרגע.</p>
         {% elif not pbx %}
@@ -304,7 +314,7 @@
                   </div>
                 {% endfor %}
               </div>
-              <p class="card-empty" role="status" data-pbx-notice>{% if not pbx_can_reveal %}צפייה בסיסמאות דורשת הרשאת כתיבה בכרטיס הלקוח.{% endif %}</p>
+              <p class="card-empty" role="status" data-pbx-notice></p>
             </div>
           </div>
         {% endif %}

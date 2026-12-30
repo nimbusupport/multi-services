@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nimbus 360 Central</title>
   <link rel="icon" type="image/jpeg" href="/favicon/favicon.jpg">
-  <link rel="stylesheet" href="{{ url_for('static', filename='nimbus_360.css') }}">
-  <script src="{{ url_for('static', filename='nimbus_360.js', v='customer-columns-1') }}" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='nimbus_360.css', v='mobile-search-1') }}">
+  <script src="{{ url_for('static', filename='nimbus_360.js', v='mobile-search-1') }}" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -68,6 +68,14 @@
       <div class="customer-controls" id="customer-controls">
         <div class="toolbar">
           <h2 id="customers-title">לקוחות</h2>
+          <button type="button" id="customer-menu" aria-expanded="false" aria-controls="order-search order-filters">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M3 5h18M3 12h18M3 19h18"/>
+              <path d="M5 5l14 14M19 5 5 19"/>
+            </svg>
+            חיפוש וסינון
+            <span hidden>פעיל</span>
+          </button>
           <form class="search" id="order-search" role="search">
             <div class="search-field">
               <label for="search-field">חיפוש לפי</label>

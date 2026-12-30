@@ -38,6 +38,29 @@ def cancellation_time(value, display):
     return None
 
 
+def card_cancellations(card, values, sheet_skus):
+    """Match C:H by order and service. Older cancellations may lack a project."""
+    if not values or [v.strip() for v in values[0]] != [
+        "מס פרויקט הוט", "מס הזמנה נימבוס", "סטטוס", "מקור גיליון", "סיבת ביטול", "תאריך ביטול"
+    ]:
+        raise ValueError("Unexpected cancellations headers")
+    number = str(card.get("order_number") or "").strip().upper()
+    suffix = order_key(number)
+    project = str(card.get("project_number") or "").strip()
+    latest = {}
+    for cells in values[1:]:
+        if len(cells) < 4 or not suffix or order_key(cells[1]) != suffix:
+            continue
+        ref, order, status, source, reason, date = [v.strip() for v in cells[:6]] + [""] * (6 - len(cells))
+        if (ref and ref != project) or (order.upper().startswith("ORD-") and order.upper() != number):
+            continue
+        when = cancellation_time(date, date) or datetime.min
+        for sku in sheet_skus.get(" ".join(source.split()), ()):
+            if sku not in latest or when >= latest[sku][0]:
+                latest[sku] = (when, dict(status=status, reason=reason, date=date))
+    return {sku: details for sku, (_, details) in latest.items()}
+
+
 def clean_agent(value):
     value = str(value or "").strip()
     key = re.sub(r"\s*,\s*", ",", value.casefold())

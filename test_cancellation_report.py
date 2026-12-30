@@ -6,6 +6,44 @@ import app
 from services.cancellation_report import build_report, AGENT_HEADERS
 
 
+class CardCancellationTests(unittest.TestCase):
+    header = ["מס פרויקט הוט", "מס הזמנה נימבוס", "סטטוס", "מקור גיליון", "סיבת ביטול", "תאריך ביטול"]
+    card = {"order_number": "ORD-2026-91517", "project_number": "50123", "items": [], "features": [
+        {"sku": "HOT-000515"}, {"sku": "HOT-000054"}, {"sku": "HOT-000055", "completed": True},
+    ]}
+
+    @patch.dict(app.CARD_CANCELLATIONS_CACHE, clear=True)
+    @patch("app.get_gspread_client")
+    def test_card_status_by_service(self, client):
+        sheet = client.return_value.open_by_key.return_value.worksheet.return_value
+        sheet.get.return_value = [
+            self.header,
+            ["50123", "91517", "לא מעוניין", app.BOT_SHEET_NAME, "ביטול מיידי לפי סטטוס", "29/12/2026 15:29"],
+            ["50123", "091517", "ישן", app.BOT_SHEET_NAME, "", "28/12/2026"],
+            ["50124", "91517", "שגוי", app.HUMAN_SERVICE_SHEET_NAME],
+            ["50123", "ORD-2025-91517", "שגוי", app.HUMAN_SERVICE_SHEET_NAME],
+            ["50123", "91518", "שגוי", app.HUMAN_SERVICE_SHEET_NAME],
+        ]
+        cancellations = app.customer_cancellations(self.card)
+        self.assertEqual(app.customer_cancellations(self.card), cancellations)
+        sheet.get.assert_called_once_with("C:H")
+        with app.app.test_request_context("/"):
+            html = app.render_template("nimbus_360_customer.html", card=self.card,
+                                       cancellations=cancellations, recording_skus=set(),
+                                       whatsapp_number=app.nimbus_forms.whatsapp_number)
+        self.assertEqual(html.count('is-cancelled">בוטל'), 1)
+        for value in ("לא מעוניין", "ביטול מיידי לפי סטטוס", "29/12/2026 15:29", ">ממתין</span>", ">בוצע</span>"):
+            self.assertIn(value, html)
+        self.assertNotIn("שגוי", html)
+
+    @patch.dict(app.CARD_CANCELLATIONS_CACHE, clear=True)
+    @patch("app.get_gspread_client", side_effect=RuntimeError)
+    def test_sheet_failure_does_not_block_card(self, client):
+        self.assertEqual(app.customer_cancellations(self.card), {})
+        self.assertEqual(app.customer_cancellations({"features": [{"sku": "HOT-000515", "completed": True}]}), {})
+        client.assert_called_once()
+
+
 class ReportTests(unittest.TestCase):
     def setUp(self):
         clock = patch("services.cancellation_report.cancellation_today", return_value=date(2026, 2, 1))

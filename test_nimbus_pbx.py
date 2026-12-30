@@ -39,6 +39,9 @@ class LocalPbxTest(TestCase):
             session["allowed_pages"] = ["nimbus_360"]
         self.assertEqual(self.client.get("/nimbus-360-central").status_code, 200)
         self.assertEqual(self.client.get(self.path).status_code, 200)
+        self.assertEqual(self.secret("200").json["password"], "test-ext-secret")
+        self.assertEqual(self.secret("cdruser").status_code, 403)
+        self.assertEqual(self.secret("installer").status_code, 403)
         self.assertEqual(self.client.get("/home").location, "/nimbus-360-central")
         with self.client.session_transaction() as session:
             session.update(allowed_pages=["home", "sms", "features_report"], access_level="read_write")
@@ -66,8 +69,16 @@ class LocalPbxTest(TestCase):
     def test_write_authorization_and_scope(self):
         self.assertEqual(self.secret("cdruser").status_code, 403)
         self.login("read_only")
-        self.assertEqual(self.secret("200").status_code, 403)
-        self.assertNotIn("data-pbx-target", self.client.get(self.path).get_data(as_text=True))
+        self.assertEqual(self.secret("invalid").status_code, 400)
+        html = self.client.get(self.path).get_data(as_text=True)
+        self.assertIn('data-pbx-target="200"', html)
+        self.assertNotIn('data-pbx-target="cdruser"', html)
+        self.assertNotIn("test-ext-secret", html)
+        self.assertEqual(self.secret("cdruser").status_code, 403)
+        self.assertEqual(self.secret("200", origin="https://example.com").status_code, 403)
+        self.assertEqual(self.secret("200", run_id="old").status_code, 409)
+        self.assertEqual(self.secret("201").status_code, 404)
+        self.assertEqual(self.secret("200").json["password"], "test-ext-secret")
         self.login("read_write")
         self.assertEqual(self.secret("200", origin="https://example.com").status_code, 403)
         self.assertEqual(self.secret("200", run_id="old").status_code, 409)
@@ -133,7 +144,7 @@ class LocalPbxTest(TestCase):
             html = self.client.get(self.path).get_data(as_text=True)
             self.assertIn("פרטי מרכזייה", html)
             self.assertNotIn("test-ext-secret", html)
-            self.assertEqual(self.secret("200", "a"*32).status_code, 403)
+            self.assertEqual(self.secret("200", "a"*32).json["password"], "test-ext-secret")
             self.login("read_write")
             self.assertEqual(self.secret("200", "a"*32).json["password"], "test-ext-secret")
             saved[0]["encrypted_data"] = "invalid"

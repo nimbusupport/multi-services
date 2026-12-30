@@ -109,6 +109,7 @@ h2 { font-size: 1.25rem; }
   box-shadow: var(--shadow);
 }
 
+#customer-menu { display: none; }
 .customer-controls {
   position: sticky;
   inset-block-start: 0;
@@ -183,6 +184,8 @@ tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
 .status.is-active { background: var(--success-bg); color: var(--success); }
 .status.is-active::before { content: ""; width: 0.45rem; height: 0.45rem; border-radius: 50%; background: currentColor; }
 .status.is-draft { background: #474951; color: #fff; }
+.status.is-cancelled { background: #b42318; color: #fff; }
+.cancellation-details { margin-block-start: 0.35rem; font-size: 0.85rem; white-space: normal; overflow-wrap: anywhere; }
 .results-message { padding: 2.5rem 1rem; text-align: center; color: var(--muted); border-block-start: 1px solid var(--line); }
 .results-message button { margin-block-start: 0.75rem; }
 .pagination { border-block-start: 1px solid var(--line); color: var(--muted); font-size: 0.875rem; }
@@ -368,8 +371,18 @@ tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
 }
 
 @media (max-width: 760px) {
+  .page-heading { gap: 0.75rem; margin-block-end: 1rem; }
+  .service-links { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .service-links a { padding: 0.35rem 0.15rem; text-align: center; }
+  #customer-menu { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--accent); min-height: 44px; }
+  #customer-menu span { background: var(--accent); color: var(--surface); padding: 0.1rem 0.4rem; border-radius: 1rem; font-size: 0.75rem; }
+  #customer-menu[aria-expanded="false"] path:last-child,
+  #customer-menu[aria-expanded="true"] path:first-child,
+  #customer-menu[aria-expanded="false"] ~ .search,
+  .customer-controls:has(#customer-menu[aria-expanded="false"]) .filters { display: none; }
   .customer-controls { max-block-size: 60dvh; overflow-y: auto; }
-  .toolbar { align-items: stretch; }
+  .toolbar { padding: 0.75rem 1rem; gap: 0.65rem; }
+  .filters { padding-inline: 1rem; }
   .search { width: 100%; }
   .search-field { flex: 1 1 11rem; }
   .filter-field { flex: 1 1 8rem; }

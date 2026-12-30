@@ -8292,6 +8292,37 @@ def get_nimbus_customer_card(order_number):
 
 
 STUDIO_STATUS_CACHE = {}
+CARD_CANCELLATIONS_CACHE = {}
+CANCELLATION_SKUS = {
+    BOT_SHEET_NAME: nimbus_features.SERVICES["bot"],
+    HUMAN_SERVICE_SHEET_NAME: nimbus_features.SERVICES["human"],
+    F2M_SHEET_NAME: nimbus_features.SERVICES["f2m"],
+    RECORDING_STORAGE_SHEET_NAME: nimbus_features.SERVICES["storage"],
+    RECORDING_OPENING_SHEET_NAME: nimbus_features.SERVICES["recording"],
+    "- אולפן": nimbus_features.SERVICES["recording"],
+    "שלוחות מוקלטות": {"HOT-000050"},
+    SHEET_NAME: nimbus_forms.SMS_SKUS,
+}
+
+
+def customer_cancellations(card):
+    from services.cancellation_report import card_cancellations
+
+    if not card or not any(not item.get("completed") and nimbus_forms.sku_key(item) in skus
+                           for item in card.get("features") or [] for skus in CANCELLATION_SKUS.values()):
+        return {}
+    try:
+        rows = cache_get(CARD_CANCELLATIONS_CACHE)
+        if rows is None:
+            book = get_gspread_client().open_by_key(SPREADSHEET_ID)
+            rows = book.worksheet("ביטולים").get("C:H")
+            result = card_cancellations(card, rows, CANCELLATION_SKUS)
+            cache_set(CARD_CANCELLATIONS_CACHE, rows, 30)
+            return result
+        return card_cancellations(card, rows, CANCELLATION_SKUS)
+    except (gspread.exceptions.GSpreadException, requests.RequestException, RuntimeError, ValueError) as exc:
+        app.logger.warning("Card cancellations unavailable: %s", type(exc).__name__)
+        return {}
 
 
 def customer_studio_status(card):
@@ -8362,25 +8393,34 @@ def receive_pbx_setup():
     return jsonify(ok=True, run_id=data["run_id"]), 200, {"Cache-Control": "no-store"}
 
 
+def may_view_pbx_extension():
+    return session.get("logged_in") and user_can_access_page("nimbus_360")
+
+
 def may_view_pbx_passwords():
-    return session.get("logged_in") and current_user_can_write() and user_can_access_page("home")
+    return may_view_pbx_extension() and current_user_can_write() and user_can_access_page("home")
 
 
 @app.post("/nimbus-360-central/customer/<order_number>/pbx/password")
 def nimbus_pbx_password(order_number):
     if not (shared_pbx_enabled() or local_pbx_enabled()) or not nimbus_forms.ORDER_NUMBER.fullmatch(order_number):
         return jsonify(ok=False), 404
-    if (not may_view_pbx_passwords()
+    if (not may_view_pbx_extension()
             or request.headers.get("Origin") != request.host_url.rstrip("/") or not request.is_json):
         return jsonify(ok=False), 403
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict) or not isinstance(payload.get("target"), str):
         return jsonify(ok=False), 400
+    target = payload["target"]
+    if target in ("installer", "cdruser"):
+        if not may_view_pbx_passwords():
+            return jsonify(ok=False), 403
+    elif not re.fullmatch(r"[0-9]{1,12}", target):
+        return jsonify(ok=False), 400
     try:
         record = load_pbx(order_number)
         if not record or record["run_id"] != payload.get("run_id"):
             return jsonify(ok=False), 409
-        target = payload["target"]
         if target == "installer":
             lines = record["extensions"]
             if not lines or not all(lines.values()):
@@ -8434,7 +8474,9 @@ def nimbus_360_customer(order_number):
     return render_template(
         "nimbus_360_customer.html", card=card, error=error, domain_edit_url=domain_edit_url,
         pbx=pbx, pbx_enabled=pbx_enabled, pbx_error=pbx_error, pbx_can_reveal=may_view_pbx_passwords(),
+        pbx_can_view_extension=may_view_pbx_extension(),
         studio_status=customer_studio_status(card),
+        cancellations=customer_cancellations(card),
         missing_project=bool(card and not nimbus_recording_sync.export_project_number(card)),
         whatsapp_number=nimbus_forms.whatsapp_number, recording_skus=nimbus_features.SERVICES["recording"],
     ), status, headers
