@@ -12153,10 +12153,22 @@ def get_f2m_customers(include_domains=False):
     return customers
 
 
+# Keep unfinished orders visible across month boundaries after the December rollout.
+RECORDING_QUEUE_START = datetime(2026, 12, 1).date()
+
+
 def get_recording_storage_customers(include_domains=False):
     book = get_gspread_client().open_by_key(SPREADSHEET_ID)
-    customers = [entry for service, title in nimbus_storage.SHEETS.items()
-                 for entry in reversed(list(nimbus_storage.queue(book.worksheet(title).get("A:N"), service)))]
+    customers = []
+    for service, title in nimbus_storage.SHEETS.items():
+        rows = book.worksheet(title).get("A:N")
+        pending = []
+        for entry in nimbus_storage.queue(rows, service):
+            row = rows[entry["row"] - 1]
+            ordered = parse_report_date(row[6], "dmy") if len(row) > 6 else None
+            if ordered and ordered >= RECORDING_QUEUE_START:
+                pending.append(entry)
+        customers.extend(reversed(pending))
     if include_domains and customers and supabase_ticketing_enabled():
         try:
             domains = nimbus_bot_sync.pending_domains(_supabase_request, (c["order_id"] for c in customers))

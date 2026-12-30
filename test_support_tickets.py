@@ -874,9 +874,9 @@ class SupportTicketsTestCase(unittest.TestCase):
             "שלוחות מוקלטות": [],
             self.app_module.RECORDING_STORAGE_SHEET_NAME: [
                 ["name", "id", "", "", "order_id", "", "", "status", "", "storage_size"],
-                ["Active Customer", "123", "", "", "1001", "", "", "ממתין", "", "50GB"],
-                ["Ignore Customer", "456", "", "", "1002", "", "", "לא מעוניין", "", "100GB"],
-                ["Done Customer", "789", "", "", "1003", "", "", "בוצע", "", "200GB"],
+                ["Active Customer", "123", "", "", "1001", "", "01/12/2026", "ממתין", "", "50GB"],
+                ["Ignore Customer", "456", "", "", "1002", "", "01/12/2026", "לא מעוניין", "", "100GB"],
+                ["Done Customer", "789", "", "", "1003", "", "01/12/2026", "בוצע", "", "200GB"],
             ],
         }
         self.app_module.get_gspread_client = lambda: FakeGspreadClient(worksheets)

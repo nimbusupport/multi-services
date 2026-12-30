@@ -32,6 +32,19 @@ class StorageTests(unittest.TestCase):
             site_number="77", created_at="2026-12-12", sales_agent={"email": "test@example.com"},
             features=[dict(sku="HOT-000050", quantity=4)] + [dict(sku=sku) for sku in storage.SIZES]))
 
+    @patch("app.get_gspread_client")
+    def test_queue_uses_order_date_in_g_and_preserves_sheet_rows(self, client):
+        client.return_value.open_by_key.return_value = self.book
+        for sheet in storage.SHEETS.values():
+            rows = [["header"]]
+            for day in ("30/11/2026 23:59", "", "01/12/2026 00:00", "invalid", "2027-01-01"):
+                rows.append(["Customer", "", "", "123", "456", "", day, "", "02/12/2026"])
+            self.sheets[sheet].get.side_effect = None
+            self.sheets[sheet].get.return_value = rows
+        entries = app.get_recording_storage_customers()
+        self.assertEqual([(e["service"], e["row"]) for e in entries],
+                         [(key, row) for key in storage.SHEETS for row in (6, 4)])
+
     def test_export_repeat_and_reconcile(self):
         expected = {"storage": 3, "call_recording": 1}
         self.assertEqual(storage.sync(self.book, [self.snapshot], dry_run=True), expected)
