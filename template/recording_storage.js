@@ -1,5 +1,23 @@
 let pendingRecordingStorageDone = null;
-const loadedDomains = new Map();
+
+function normalizeDomain(value) {
+  const domain = String(value ?? "").trim();
+  return /^(missing|accepted|-|#n\/a|#ref!)$/i.test(domain) ? "" : domain;
+}
+
+function placeDomainRow(tbody, tr) {
+  // Keep the original order within each group, regardless of CRM response order.
+  tr.dataset.hasDomain = "true";
+  const next = Array.from(tbody.rows).find(row =>
+    row !== tr && (!row.dataset.hasDomain || Number(row.dataset.index) > Number(tr.dataset.index))
+  );
+  tbody.insertBefore(tr, next || null);
+}
+
+function filterCustomer(tr) {
+  const term = document.getElementById("search").value.trim().toLowerCase();
+  tr.hidden = !!term && !tr.textContent.toLowerCase().includes(term);
+}
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -10,24 +28,8 @@ function escapeHtml(value) {
     .replace(/'/g, "&#039;");
 }
 
-async function loadDomainByOrder(orderId, row) {
-  const cell = document.getElementById("domain-" + row);
-  if (!cell) return;
-
-  if (loadedDomains.has(row)) {
-    const domain = loadedDomains.get(row);
-    cell.innerText = domain || "MISSING";
-    cell.classList.toggle("missing", !domain);
-    return;
-  }
-
-  if (!orderId) {
-    loadedDomains.set(row, "");
-    cell.innerText = "MISSING";
-    cell.classList.add("missing");
-    return;
-  }
-
+async function loadDomainByOrder(orderId, tr) {
+  let domain = "";
   try {
     const res = await fetch("/domain-by-order", {
       method: "POST",
@@ -35,15 +37,16 @@ async function loadDomainByOrder(orderId, row) {
       body: JSON.stringify({ order_id: orderId }),
     });
     const data = await res.json();
-    const domain = data.ok && data.domain ? data.domain : "";
-    loadedDomains.set(row, domain);
-    cell.innerText = domain || "MISSING";
-    cell.classList.toggle("missing", !domain);
-  } catch (err) {
-    loadedDomains.set(row, "");
-    cell.innerText = "MISSING";
-    cell.classList.add("missing");
+    if (res.ok && data.ok) domain = normalizeDomain(data.domain);
+  } catch {
+    domain = "";
   }
+  if (!tr.isConnected) return;
+  const cell = tr.querySelector(".domain-cell");
+  cell.textContent = domain || "MISSING";
+  cell.classList.toggle("missing", !domain);
+  if (domain) placeDomainRow(tr.parentElement, tr);
+  filterCustomer(tr);
 }
 
 async function loadRecordingStorageCustomers() {
@@ -72,13 +75,14 @@ async function loadRecordingStorageCustomers() {
   empty.style.display = "none";
 
   const lookups = [];
-  data.customers.forEach((customer) => {
+  data.customers.forEach((customer, index) => {
     const tr = document.createElement("tr");
-    const key = customer.service + "-" + customer.row;
+    tr.dataset.index = index;
+    const domain = normalizeDomain(customer.domain);
     const extensions = customer.service === "call_recording";
     tr.innerHTML = `
       <td>${escapeHtml(customer.name)}<br><small>הזמנה ${escapeHtml(customer.order_id)}</small></td>
-      <td class="domain-cell" id="domain-${escapeHtml(key)}">${escapeHtml(customer.domain || "...")}</td>
+      <td class="domain-cell">${escapeHtml(domain || "...")}</td>
       <td>${extensions ? "שלוחות מוקלטות" : "אחסון הקלטות"}<br>
         ${escapeHtml(extensions ? customer.detail || "—" : customer.storage_size)}</td>
       <td>
@@ -87,8 +91,12 @@ async function loadRecordingStorageCustomers() {
         </button>
       </td>
     `;
-    tbody.appendChild(tr);
-    if (!customer.domain) lookups.push([customer.order_id, key]);
+    if (domain) placeDomainRow(tbody, tr);
+    else {
+      tbody.appendChild(tr);
+      lookups.push([customer.order_id, tr]);
+    }
+    filterCustomer(tr);
     const btn = tr.querySelector(".status-btn");
     btn.addEventListener("click", function () {
       pendingRecordingStorageDone = {
@@ -143,11 +151,8 @@ async function confirmRecordingStorageDone() {
   }
 }
 
-document.getElementById("search").addEventListener("input", function () {
-  const term = this.value.toLowerCase();
-  document.querySelectorAll("#customers-body tr").forEach((tr) => {
-    tr.style.display = tr.innerText.toLowerCase().includes(term) ? "" : "none";
-  });
+document.getElementById("search").addEventListener("input", () => {
+  document.querySelectorAll("#customers-body tr").forEach(filterCustomer);
 });
 
 document.getElementById("recording-storage-confirm-no").addEventListener("click", () => {

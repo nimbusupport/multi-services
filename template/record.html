@@ -66,6 +66,12 @@ async function loadData() {
 
     empty.style.display = "none";
 
+    for (const recording of data) {
+        const value = String(recording.domain ?? "").trim();
+        recording.domain = /^(missing|accepted|-|#n\/a|#ref!)$/i.test(value) ? "" : value;
+    }
+    data.sort((a, b) => Number(Boolean(b.domain)) - Number(Boolean(a.domain)));
+
     data.forEach((r) => {
         const row = tableBody.insertRow();
         row.insertCell().textContent = r.name;
