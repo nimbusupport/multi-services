@@ -36,6 +36,7 @@ class SupportTicketsTestCase(unittest.TestCase):
             gspread = types.ModuleType("gspread")
             gspread.exceptions = types.ModuleType("gspread.exceptions")
             gspread.exceptions.APIError = type("APIError", (Exception,), {})
+            gspread.exceptions.WorksheetNotFound = type("WorksheetNotFound", (Exception,), {})
             sys.modules["gspread.exceptions"] = gspread.exceptions
             gspread.authorize = lambda creds: object()
             sys.modules["gspread"] = gspread
@@ -343,29 +344,45 @@ class SupportTicketsTestCase(unittest.TestCase):
             follow_redirects=False,
         )
 
-    def test_recordings_use_nimbus_only_for_missing_domains(self):
+    def test_recordings_load_before_domain_requests(self):
         module = self.app_module
         with self.app.test_request_context("/recordings-data"), \
                 patch.object(module, "register_service_activity"), \
                 patch.object(module, "get_drive_service") as drive, \
-                patch.object(module, "get_domain_from_crm", side_effect=lambda key: {
-                    "09905": "MISSING", "09906": "1234", "09907": "", "09908": "",
-                }[key]), patch.object(module, "_supabase_request") as lookup:
+                patch.object(module, "get_domain_from_crm") as crm, \
+                patch.object(module, "_supabase_request") as lookup:
             module.session["logged_in"] = True
             drive.return_value.files.return_value.list.return_value.execute.return_value = {
-                "files": [{"name": key + ".wav"} for key in ("09905", "09906", "09907", "09908", "09905")]
+                "files": [{"name": name} for name in ("09905.wav", "09905 second.wav", "09906.wav", "unknown.wav")]
             }
+            rows = module.recordings_data().get_json()
+            self.assertEqual([r["order_id"] for r in rows], ["09905", "09905", "09906", ""])
+            self.assertEqual(rows[0]["lookup"], rows[1]["lookup"])
+            self.assertFalse(rows[-1]["lookup"])
+            crm.assert_not_called()
+            lookup.assert_not_called()
+
+        with self.client.session_transaction() as session:
+            session.update(logged_in=True, role="admin", allowed_pages=["record"])
+        path = "/recordings-domains"
+        payload = dict(lookups=[r["lookup"] for r in rows[:3]], source="nimbus")
+        with patch.object(module, "_supabase_request") as lookup, patch.object(module, "get_domain_from_crm") as crm:
             lookup.return_value.json.return_value = [
-                {"order_suffix": "09905", "customer_domain": "6658", "domain_number": "1000"},
-                {"order_suffix": "09907", "customer_domain": None, "domain_number": "2000"},
-            ]
-            rows = module.recordings_data().get_json()
-            self.assertEqual([row["domain"] for row in rows], ["6658", "1234", "2000", "", "6658"])
+                {"order_suffix": "09905", "customer_domain": "6658", "domain_number": "1000"}]
+            response = self.client.post(path, json=payload)
+            self.assertEqual(response.get_json().get("09905"), "6658")
+            crm.assert_not_called()
             self.assertEqual(lookup.call_count, 1)
-            self.assertEqual(lookup.call_args.kwargs["params"]["order_suffix"], "in.(09905,09907,09908)")
             lookup.side_effect = RuntimeError("unavailable")
-            rows = module.recordings_data().get_json()
-            self.assertEqual([row["domain"] for row in rows], ["", "1234", "", "", ""])
+            self.assertEqual(self.client.post(path, json=payload).status_code, 502)
+            payload.update(source="crm", lookups=[rows[2]["lookup"]])
+            crm.return_value = "1234"
+            self.assertEqual(self.client.post(path, json=payload).get_json(), {"09906": "1234"})
+            self.assertEqual(crm.call_args.args, ("09906",))
+            payload.update(lookups=["09905"])
+            self.assertEqual(self.client.post(path, json=payload).status_code, 400)
+            crm.assert_called_once()
+
 
     def test_admin_can_delete_ticket(self):
         self.login("admin@nimbusip.com")

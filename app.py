@@ -5,10 +5,11 @@ import csv
 import tempfile
 import base64
 import hashlib
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as wait_for_futures
 import secrets
 import copy
 from werkzeug.utils import secure_filename
+from itsdangerous import BadData, URLSafeSerializer
 from werkzeug.datastructures import FileStorage
 from werkzeug.security import check_password_hash
 import re
@@ -2275,14 +2276,14 @@ def _supabase_error_message(response):
     )
 
 
-def _supabase_request(method, path, *, params=None, json_body=None, prefer=None):
+def _supabase_request(method, path, *, params=None, json_body=None, prefer=None, timeout=20):
     response = requests.request(
         method,
         f"{SUPABASE_URL}/rest/v1/{path.lstrip('/')}",
         headers=_supabase_headers(prefer=prefer),
         params=params,
         json=json_body,
-        timeout=20,
+        timeout=timeout,
     )
     if response.status_code >= 400:
         raise RuntimeError(_supabase_error_message(response))
@@ -6779,7 +6780,19 @@ def normalize_domain_value(value: str) -> str:
     return domain
 
 
-def get_domain_from_crm(crmordernumber):
+RECORDING_CRM_POOL = ThreadPoolExecutor(max_workers=4)
+RECORDING_CRM_SECONDS = 3
+
+
+def get_domain_from_crm(crmordernumber, *, deadline=None):
+    def query(body):
+        timeout = 20 if deadline is None else deadline - time.monotonic()
+        if timeout <= 0:
+            return []
+        response = requests.post(FIREBERRY_URL, headers=headers, json=body, timeout=timeout)
+        response.raise_for_status()
+        return response.json().get("data", {}).get("Data", [])
+
     try:
         if not crmordernumber:
             return ""
@@ -6796,9 +6809,7 @@ def get_domain_from_crm(crmordernumber):
             "query": f"(CrmOrderNumber = '{crmordernumber}')",
             "sort_type": "desc"
         }
-        order_resp = requests.post(FIREBERRY_URL, headers=headers, json=order_body, timeout=20)
-        order_resp.raise_for_status()
-        order_rows = order_resp.json().get("data", {}).get("Data", [])
+        order_rows = query(order_body)
         if not order_rows or not isinstance(order_rows[0], dict):
             return ""
 
@@ -6813,9 +6824,7 @@ def get_domain_from_crm(crmordernumber):
             "fields": "accountid,pcfsystemfield179,accountname",
             "query": f"(accountid = '{accountid}')"
         }
-        account_resp = requests.post(FIREBERRY_URL, headers=headers, json=account_body, timeout=20)
-        account_resp.raise_for_status()
-        account_rows = account_resp.json().get("data", {}).get("Data", [])
+        account_rows = query(account_body)
         if not account_rows or not isinstance(account_rows[0], dict):
             return ""
 
@@ -6823,7 +6832,7 @@ def get_domain_from_crm(crmordernumber):
         return normalize_domain_value(str(value).strip() if value is not None else "")
 
     except Exception as e:
-        print("CRM error:", e)
+        app.logger.warning("CRM domain lookup failed (%s)", type(e).__name__)
         return ""
 
 
@@ -11359,37 +11368,57 @@ def recordings_data():
         fields="files(id,name)"
     ).execute()
 
-    files = results.get("files", [])
+    signer = URLSafeSerializer(app.secret_key, salt="recording-orders")
     output = []
-    domain_by_order = {}
+    for item in results.get("files", []):
+        order_id = extract_order_id_from_record(item.get("name", ""))
+        output.append({
+            "name": item.get("name", ""), "file_id": item.get("id", ""),
+            "order_id": order_id, "domain": "",
+            "lookup": signer.dumps(order_id) if order_id else "",
+        })
+    return jsonify(output)
 
-    for f in files:
-        order_id = extract_order_id_from_record(f.get("name", ""))
-        if order_id and order_id not in domain_by_order:
-            domain = normalize_domain_value(get_domain_from_crm(order_id))
-            domain_by_order[order_id] = "" if domain.lower() == "missing" else domain
 
-    missing = [order_id for order_id, domain in domain_by_order.items() if not domain]
-    if missing:
+@app.post("/recordings-domains")
+def recordings_domains():
+    if not session.get("logged_in"):
+        return api_error("יש להתחבר כדי להציג את הדומיינים", 401, "login_required")
+    payload = request.get_json(silent=True)
+    tokens = payload.get("lookups") if isinstance(payload, dict) else None
+    if (not isinstance(tokens, list) or not 1 <= len(tokens) <= 100
+            or not all(isinstance(token, str) and len(token) <= 128 for token in tokens)
+            or payload.get("source") not in ("nimbus", "crm")):
+        return api_error("בקשת דומיינים לא תקינה", 400, "invalid_request")
+    signer = URLSafeSerializer(app.secret_key, salt="recording-orders")
+    try:
+        order_ids = list(dict.fromkeys(signer.loads(token) for token in tokens))
+    except BadData:
+        return api_error("יש לרענן את רשימת ההקלטות", 400, "invalid_order")
+    if payload["source"] == "nimbus":
+        def fetch_domains(method, path, **kwargs):
+            return _supabase_request(method, path, timeout=3, **kwargs)
+
         try:
-            domain_by_order.update(nimbus_order_inbox.domains_by_suffix(_supabase_request, missing))
+            return jsonify(nimbus_bot_sync.pending_domains(fetch_domains, order_ids))
         except (requests.RequestException, RuntimeError, ValueError) as exc:
             app.logger.warning("Nimbus recording domain lookup failed (%s)", type(exc).__name__)
+            return api_error("לא ניתן לטעון דומיינים כרגע", 502, "lookup_unavailable")
 
-    for f in files:
-        name = f.get("name", "")
-        file_id = f.get("id", "")
-        order_id = extract_order_id_from_record(name)
-        domain = domain_by_order.get(order_id, "") if order_id else ""
+    # Share one CRM time budget across the queue, including both lookups per order.
+    deadline = time.monotonic() + RECORDING_CRM_SECONDS
+    jobs = {key: RECORDING_CRM_POOL.submit(get_domain_from_crm, key, deadline=deadline)
+            for key in order_ids}
+    # A connection timeout can repeat for each resolved IP address.
+    finished, pending = wait_for_futures(jobs.values(), timeout=max(0, deadline - time.monotonic()))
+    for job in pending:
+        job.cancel()
+    domain_by_order = {}
+    for key, job in jobs.items():
+        domain = normalize_domain_value(job.result()) if job in finished else ""
+        domain_by_order[key] = "" if domain.lower() == "missing" else domain
 
-        output.append({
-            "name": name,
-            "file_id": file_id,
-            "order_id": order_id,
-            "domain": domain
-        })
-
-    return jsonify(output)
+    return jsonify(domain_by_order)
 
 
 @app.route("/download-record/<file_id>/<domain>")

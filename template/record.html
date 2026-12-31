@@ -18,7 +18,8 @@
   <h2>הקלטות פתיח</h2>
   <button class="load-btn" onclick="loadData()">Load Recordings</button>
 
-  <div class="counter">לקוחות בהמתנה: <span id="waiting-count">0</span></div>
+  <div class="counter">לקוחות בהמתנה: <span id="waiting-count">—</span></div>
+  <div id="record-load-status" role="status" class="empty"></div>
   <table id="table">
       <thead>
           <tr>
@@ -48,10 +49,95 @@
 
 <script>
 let pendingDone = null;
+let domainTimer;
+let domainRequest;
+let listRequest;
+
+function usableDomain(value) {
+    const text = String(value ?? "").trim();
+    return /^(missing|accepted|-|#n\/a|#ref!)$/i.test(text) ? "" : text;
+}
+
+function updateRecording(item, value, loading = false) {
+    item.domain = usableDomain(value);
+    item.cell.style.color = item.domain ? "black" : loading ? "inherit" : "red";
+    item.cell.textContent = item.domain || (loading ? "בבדיקה…" : "MISSING");
+    item.download.href = `/download-record/${encodeURIComponent(item.file_id)}/${encodeURIComponent(item.domain || "nodomain")}`;
+}
+
+function sortRecordings(items) {
+    const body = document.getElementById("table-body");
+    const ordered = [...items].sort((a, b) => Number(Boolean(b.domain)) - Number(Boolean(a.domain)));
+    ordered.forEach(({row}, i) => {
+        if (body.rows[i] !== row) body.insertBefore(row, body.rows[i]);
+    });
+}
+
+async function refreshDomains(items) {
+    const orders = new Map(items.filter(item => item.lookup).map(item => [item.order_id, item.lookup]));
+    if (!orders.size) return;
+    const started = performance.now();
+    domainRequest = new AbortController();
+    const {signal} = domainRequest;
+    async function lookup(source, lookups) {
+        try {
+            const res = await fetch("/recordings-domains", {
+                method: "POST", signal, headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({source, lookups}),
+            });
+            if (res.ok && !res.redirected) return await res.json();
+        } catch { /* Retry on the next refresh without clearing the list. */ }
+        return null;
+    }
+    const domains = await lookup("nimbus", [...orders.values()]);
+    if (signal.aborted) return;
+    for (const item of items) {
+        const domain = usableDomain(domains?.[item.order_id]);
+        if (domain) updateRecording(item, domain);
+    }
+    sortRecordings(items);
+    const missing = [...orders].filter(([id]) => !usableDomain(domains?.[id])).map(([, token]) => token);
+    if (missing.length) {
+        const crm = await lookup("crm", missing);
+        if (signal.aborted) return;
+        for (const item of items) {
+            if (!item.lookup || usableDomain(domains?.[item.order_id])) continue;
+            const fallback = usableDomain(crm?.[item.order_id]);
+            updateRecording(item, fallback || (domains && crm ? "" : item.domain));
+        }
+        sortRecordings(items);
+    }
+    domainTimer = setTimeout(() => refreshDomains(items), Math.max(1000, 20000 - (performance.now() - started)));
+}
 
 async function loadData() {
-    const res = await fetch("/recordings-data");
-    const data = await res.json();
+    clearTimeout(domainTimer);
+    domainRequest?.abort();
+    listRequest?.abort();
+    listRequest = new AbortController();
+    const {signal} = listRequest;
+    const button = document.querySelector(".load-btn");
+    const message = document.getElementById("record-load-status");
+    button.disabled = true;
+    message.hidden = false;
+    message.textContent = "טוען הקלטות פתיח…";
+    try {
+        const res = await fetch("/recordings-data", {cache: "no-store", signal});
+        if (!res.ok || res.redirected) throw new Error();
+        const data = await res.json();
+        if (!Array.isArray(data)) throw new Error();
+        renderRecordings(data);
+        message.hidden = true;
+        refreshDomains(data);
+    } catch {
+        if (signal.aborted) return;
+        message.textContent = "טעינת ההקלטות נכשלה. יש לנסות שוב או לרענן את הדף.";
+    } finally {
+        if (!signal.aborted) button.disabled = false;
+    }
+}
+
+function renderRecordings(data) {
     const tableBody = document.getElementById("table-body");
     const empty = document.getElementById("empty-message");
     const count = document.getElementById("waiting-count");
@@ -66,24 +152,18 @@ async function loadData() {
 
     empty.style.display = "none";
 
-    for (const recording of data) {
-        const value = String(recording.domain ?? "").trim();
-        recording.domain = /^(missing|accepted|-|#n\/a|#ref!)$/i.test(value) ? "" : value;
-    }
-    data.sort((a, b) => Number(Boolean(b.domain)) - Number(Boolean(a.domain)));
-
     data.forEach((r) => {
         const row = tableBody.insertRow();
+        r.row = row;
         row.insertCell().textContent = r.name;
         row.insertCell().textContent = r.order_id;
-        const domain = row.insertCell();
-        domain.style.color = r.domain ? "black" : "red";
-        domain.textContent = r.domain || "MISSING";
+        r.cell = row.insertCell();
 
         const actions = row.insertCell();
         actions.className = "actions-cell";
         const download = document.createElement("a");
-        download.href = `/download-record/${encodeURIComponent(r.file_id)}/${encodeURIComponent(r.domain || "nodomain")}`;
+        r.download = download;
+        updateRecording(r, r.domain, Boolean(r.lookup));
         download.textContent = "Download";
         actions.append(download);
 
@@ -95,6 +175,7 @@ async function loadData() {
         done.addEventListener("click", () => askBeforeDone(r.file_id, done));
         status.append(done);
     });
+    sortRecordings(data);
 }
 
 function askBeforeDone(fileId, buttonEl, choices = []) {
