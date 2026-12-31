@@ -58,6 +58,7 @@ class FaxTests(unittest.TestCase):
         self.assertEqual(changes[1]["range"], "Q2")
         self.assertEqual(req.call_args.kwargs["json_body"], [{"order_id": "uid", "feature_key": fax.SKU + ":1"}])
         self.row[7] = "בוצע"
+        self.row[6] = "7/11/2026 13:45"
         self.row[16] = "12/24/2026 10:10"
         month = datetime(2026, 12, 1)
         for date in ("", "24/12/2026 10:11"):
@@ -65,7 +66,8 @@ class FaxTests(unittest.TestCase):
             details = []
             self.assertEqual(app.count_sheet_feature_by_month(
                 app.FEATURE_REPORT_SERVICES["f2m"], month, month, self.book, details=details), {"2026-12": 1})
-            self.assertEqual(details[0][-2], "1234")
+            self.assertEqual(details[0][7], "1234")
+            self.assertEqual(details[0][10], "07/11/2026")
 
     def test_changed_recipient_is_not_marked_done(self):
         self.rows.append(self.row)

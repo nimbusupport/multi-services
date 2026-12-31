@@ -428,7 +428,7 @@ function renderCompletedPage() {
     row.forEach((value, index) => {
       const cell = tr.insertCell();
       cell.dir = "auto";
-      if (index === row.length - 1) {
+      if (currentReport.headers[index] === "סטטוס") {
         const badge = document.createElement("span");
         badge.className = "feature-done";
         badge.textContent = value;

@@ -110,6 +110,13 @@ function statusReportDay_(value, monthFirst) {
   return date.toISOString().slice(0, 10);
 }
 
+function orderDate_(value) {
+  if (value instanceof Date && isFinite(value.getTime()))
+    return Utilities.formatDate(value, NIMBUS_ZONE, "dd/MM/yyyy");
+  const iso = statusReportDay_(String(value || ""), false);
+  return iso ? iso.split("-").reverse().join("/") : "";
+}
+
 function statusReportRows_(ss, month) {
   const rows = [];
   for (const [name, label, dateCol, statusCol, notesCol, monthFirst] of STATUS_REPORT_SHEETS) {
@@ -122,18 +129,19 @@ function statusReportRows_(ss, month) {
     const site = headers.indexOf("מספר אתר");
     const agentColumns = ['מת"ל', 'מת״ל', 'מתל', 'מייל מתל', 'מייל מת"ל', 'מייל מת״ל']
       .map(title => headers.indexOf(title)).filter(i => i >= 0);
-    for (const row of values) {
+    const ordered = sheet.getRange(2, 7, count, 1).getValues();
+    for (const [index, row] of values.entries()) {
       const day = statusReportDay_(row[dateCol - 1], monthFirst);
       if (day.slice(0, 7) !== month) continue;
       const agents = agentColumns.map(i => cleanAgent_(row[i])).filter(Boolean);
       const agent = agents.find(value => !value.includes("@")) || agents[0] || "";
       rows.push([day, label, row[0], row[1], row[4], row[3], site < 0 ? "" : row[site].trim(), row[5], agent,
-        row[statusCol - 1].trim() || "לא הוגדר", row[notesCol - 1].trim()]);
+        row[statusCol - 1].trim() || "לא הוגדר", orderDate_(ordered[index][0]), row[notesCol - 1].trim()]);
     }
   }
   rows.sort((a, b) => b[0].localeCompare(a[0]) || b[1].localeCompare(a[1], "he") || b[2].localeCompare(a[2], "he"));
   for (const row of rows) row[0] = row[0].split("-").reverse().join("/");
-  rows.unshift(["תאריך", "פיצ'ר", "שם לקוח", "ח.פ לקוח", "מס' הזמנה", "מס' פרויקט", "מספר אתר", "מנהל פרויקט", 'מת"ל', "סטטוס", "הערות"]);
+  rows.unshift(["תאריך", "פיצ'ר", "שם לקוח", "ח.פ לקוח", "מס' הזמנה", "מס' פרויקט", "מספר אתר", "מנהל פרויקט", 'מת"ל', "סטטוס", "תאריך הזמנה", "הערות"]);
   return rows;
 }
 
@@ -148,8 +156,8 @@ function statusReportExcel_(rows, day) {
     tab.getRange(1, 1, 1, rows[0].length).setBackground("#112b48").setFontColor("#ffffff").setFontWeight("bold");
     if (rows.length > 1) range.createFilter();
     tab.autoResizeColumns(1, rows[0].length - 1);
-    tab.setColumnWidth(11, 350);
-    tab.getRange(1, 11, rows.length, 1).setWrap(true);
+    tab.setColumnWidth(12, 350);
+    tab.getRange(1, 12, rows.length, 1).setWrap(true);
     SpreadsheetApp.flush();
     const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     const url = "https://www.googleapis.com/drive/v3/files/" + file.getId() + "/export?mimeType=" + encodeURIComponent(mime);
@@ -178,7 +186,7 @@ function dailyStatusReport() {
     const rows = statusReportRows_(SpreadsheetApp.getActiveSpreadsheet(), day.slice(0, 7));
     const period = day.slice(5, 7) + "/" + day.slice(0, 4);
     MailApp.sendEmail({
-      to: "ayelet.potash@gmail.com,hana.Ohana@hot.net.il",
+      to: "ayelet.potash@gmail.com,hana.Ohana@hot.net.il,Noya.neria@hot.net.il",
       subject: "Nimbus 360 | דוח סטטוס פיצ'רים לחודש " + period + " | " + day,
       body: "שלום,\n\nמצורף דוח סטטוס הפיצ'רים לחודש " + period +
         " נכון ליום " + day.split("-").reverse().join("/") + ".\nמספר הרשומות בדוח: " + (rows.length - 1) + ".\n\nNimbus 360",

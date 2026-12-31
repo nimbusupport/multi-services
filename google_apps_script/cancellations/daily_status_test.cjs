@@ -54,7 +54,10 @@ for (const [name] of vm.runInContext("STATUS_REPORT_SHEETS",ctx)) {
   row[agent] = agent===10 || name==="SMS" ? "שם בדיקה" : "agent@example.com";
   if (name==="SMS") { header[12]="מייל מתל"; row[12]="other@example.com"; row[7]=""; row[15]="לא להצגה"; }
   const old = row.map((v,i)=>i===6 || i===14 ? "2026-11-30" : v);
-  sheets.set(name,{getLastRow:()=>3,getLastColumn:()=>18,getRange:(r,c,n,width)=>({getDisplayValues:()=>[header,row,old].map(x=>x.slice(0,width))})});
+  sheets.set(name,{getLastRow:()=>3,getLastColumn:()=>18,getRange:(r,c,n,width)=>({
+    getDisplayValues:()=>[header,row,old].map(x=>x.slice(0,width)),
+    getValues:()=>[row,old].map(x=>[x[c-1]])
+  })});
 }
 ctx.installDailyStatusReport();
 ctx.installDailyStatusReport();
@@ -68,17 +71,19 @@ sender="support@nimbusip.com";
 ctx.dailyStatusReport();
 ctx.dailyStatusReport();
 assert.equal(sent.length,1);
-assert.equal(sent[0].to,"ayelet.potash@gmail.com,hana.Ohana@hot.net.il");
+assert.equal(sent[0].to,"ayelet.potash@gmail.com,hana.Ohana@hot.net.il,Noya.neria@hot.net.il");
 assert.equal(sent[0].attachments[0],"Nimbus-Feature-Status-2026-12-25.xlsx");
 assert.equal(data.length,8);
 assert(sent[0].body.startsWith("שלום,\n"));
 assert(data.some(row=>row[1]==="שלוחות מוקלטות"));
 assert.equal(data[0][8],'מת"ל');
 assert(data.slice(1).every(r=>r[8]===(["הקלטת פתיח","SMS"].includes(r[1]) ? "שם בדיקה" : "agent@example.com")));
-assert.equal(data[0][10],"הערות");
-assert(data.slice(1).every(r=>r[10]===(r[1]==="הקלטת פתיח" ? "הערת אולפן" : "הערה מעמודה K")));
+assert.equal(data[0][10],"תאריך הזמנה");
+assert(data.slice(1).every(r=>r[10]==="05/12/2026"));
+assert.equal(data[0][11],"הערות");
+assert(data.slice(1).every(r=>r[11]===(r[1]==="הקלטת פתיח" ? "הערת אולפן" : "הערה מעמודה K")));
 assert.equal(data[1][0],"06/12/2026");
-assert(data.slice(1).every(r=>r.length===11 && r[6]==="00057" && r[2]==="'=1+1" && r[3]==="00123" && r[5]==="00456"));
+assert(data.slice(1).every(r=>r.length===12 && r[6]==="00057" && r[2]==="'=1+1" && r[3]==="00123" && r[5]==="00456"));
 assert.equal(data.find(r=>r[1]==="SMS")[9],"לא הוגדר");
 assert.equal(data.find(r=>r[1]==="הקלטת פתיח")[9],"נשלחה הודעה");
 assert.equal(data[1][9],"ממתין לאישור");

@@ -21,6 +21,10 @@ const ctx = vm.createContext({
   SpreadsheetApp:{flush(){},create:()=>({getSheets:()=>[tab],getId:()=>"test"})}
 });
 vm.runInContext(script,ctx);
+vm.runInContext(fs.readFileSync(__dirname+"/DailyFeatures.gs","utf8"),ctx);
+assert.equal(ctx.orderDate_(" 5/9/2026 16:30"),"05/09/2026");
+assert.equal(ctx.orderDate_("אוגוסט"),"");
+assert.equal(ctx.orderDate_("31/02/2026"),"");
 {
   let sender = "support@nimbusip.com";
   ctx.Session = {getEffectiveUser: () => ({getEmail: () => sender})};
@@ -107,6 +111,8 @@ assert.equal(ctx.sweepSms_(false).moved,1);
 assert.equal(source.length,1);
 assert.equal(cancelRows[1][3],"00123");
 assert.equal(cancelRows[1][4],"לא הועבר נוסח");
+assert.equal(cancelRows[0][10],"תאריך הזמנה");
+assert.equal(cancelRows[1][10],"01/01/2025");
 assert.equal(cancelRows[1][11],"לא היגיע נוסח משך 14 יום\nהערת בדיקה");
 assert.equal(cancelRows[1][12],"0055");
 assert.equal(cancelRows[0][13],'מת"ל');
@@ -135,6 +141,7 @@ assert.equal(sent.length,1);
 assert.equal(sent[0].to,"Soli.Falach@hot.net.il,Anna.Rodimkin@hot.net.il,Sarit.Zuaretz@hot.net.il,Vlada.Ananyev@hot.net.il,Sivan.Michaeli@hot.net.il,Ayelet.Potash@hot.net.il");
 assert(sent[0].attachments[0].endsWith(".xlsx"));
 assert.equal(calls[0].length,4);
+assert.equal(calls[0][1][10],"01/01/2025");
 assert.deepEqual(Array.from(calls[0].slice(1),r=>r[7]),["12\\11\\2026","20\\09\\2026","20\\12\\2026"]);
 assert.equal(cancelRows[1][7],"12/11/2026 2:11:47");
 cancelRows.splice(2);
@@ -206,11 +213,12 @@ for (const title of ["שלוחות מוקלטות", "איחסון הקלטות"]
   botData.splice(1);
   const before = cancelRows.length;
   for (const [i,status] of ["בוטל","בוצע","לא מעוניין","מבוטל","נשלחה הודעה",""].entries())
-    botData.push(["שם","1","050","9",String(9100+i),"","",status,"","2","הערה","sales@example.com"]);
+    botData.push(["שם","1","050","9",String(9100+i),"","2026-12-19",status,"","2","הערה","sales@example.com"]);
   ctx.sweepRecordingServices_(botSheet);
   ctx.tryMoveToCancel_(botSheet,4,"חוסר תזוזה 7 ימים (סטטוס נשלחה הודעה)");
   assert.deepEqual(botData.slice(1).map(r=>r[7]),["בוצע","מבוטל","נשלחה הודעה",""]);
   assert.deepEqual(cancelRows.slice(before).map(r=>[r[4],r[5]]),[["לא מעוניין",title],["בוטל",title]]);
+  assert(cancelRows.slice(before).every(r=>r[10]==="19/12/2026"));
 }
 
 for (const alias of [" Nir.Cohen@hot.net.il ", "nir.cohen@hot.net.i", "כהן, ניר", "ניר כהן"])

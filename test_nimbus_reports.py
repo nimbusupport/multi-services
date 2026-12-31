@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime
 from unittest.mock import Mock, patch
 
 import app
@@ -91,7 +92,9 @@ class NimbusReportTests(unittest.TestCase):
         report = client.get("/features-report-data?month=2026-12").json["report"]
         self.assertEqual(len(report["rows"]), report["total"])
         self.assertEqual(report["total"], 3)
-        self.assertTrue(all(row[0].endswith("/12/2026") and row[-1] == "בוצע" for row in report["rows"]))
+        self.assertTrue(all(row[0].endswith("/12/2026") and row[8] == "בוצע" for row in report["rows"]))
+        self.assertEqual(report["headers"][10], "תאריך הזמנה")
+        self.assertEqual(next(r[10] for r in report["rows"] if r[4] == "ORD-2026-00905"), "01/10/2026")
         self.assertIn("ORD-2026-00905", [r[4] for r in report["rows"]])
         path = "/features-report-send"
         data = {"email": "user@example.com", "month": "2026-12"}
@@ -144,6 +147,17 @@ class NimbusReportTests(unittest.TestCase):
         self.assertEqual(len(report["rows"]), 6)
         self.assertEqual(report["rows"][0][2], "אולפן")
         self.assertEqual({r[1] for r in report["rows"][1:3]}, {"BOT", "מוקד"})
+
+    def test_completed_order_date_from_column_g(self):
+        for config in self.all_services.values():
+            if config.get("checkbox"):
+                continue
+            with self.subTest(service=config["label"]):
+                row = ["לקוח", "001", "", "123", "456", "מנהל", " 2/11/2026 16:02"]
+                result = app.completed_row(datetime(2026, 12, 5), config["label"], row)
+                self.assertEqual(result[0], "05/12/2026")
+                self.assertEqual(result[10], "02/11/2026")
+                self.assertEqual(app.completed_row(datetime(2026, 12, 5), config["label"])[10], "")
 
     def test_number_dedup_across_months_and_forms_retry(self):
         self.assertEqual(app.get_feature_report_counts("2026-12")["total"], 3)

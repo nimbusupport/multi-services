@@ -98,6 +98,9 @@ def build_report(values, dates, agents):
         when = cancellation_time(raw, row[7])
         if when:
             row[7] = when.strftime("%d/%m/%Y %H:%M")
+        if headers[10] == "תאריך הזמנה":
+            ordered = cancellation_time(None, row[10])
+            row[10] = ordered.strftime("%d/%m/%Y") if ordered else ""
         row[13] = clean_agent(row[13])
         if (not row[13] or "@" in row[13]) and row[2] and order_key(row[3]):
             matches = [a for a in lookup[order_key(row[3]), row[2]]

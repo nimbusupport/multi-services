@@ -7055,14 +7055,16 @@ def get_done_recordings_for_month(selected_month, spreadsheet, config, details=N
 
 
 COMPLETED_HEADERS = ["תאריך ביצוע", "פיצ׳ר", "שם לקוח", "חפ לקוח", "מס הזמנה נימבוס",
-                     "מס פרויקט הוט", 'מת"ל', "דומיין", "סטטוס"]
+                     "מס פרויקט הוט", 'מת"ל', "דומיין", "סטטוס", "מנהל פרויקט", "תאריך הזמנה"]
 
 
 def completed_row(date, label, row=(), *, order="", name="", agent="", domain=""):
     from services.cancellation_report import clean_agent
-    cells = list(row[:5]) + [""] * 5
+    cells = list(row[:7]) + [""] * 7
+    ordered = parse_report_date(cells[6], "dmy")
     return [date.strftime("%d/%m/%Y"), label, cells[0] or name, cells[1], cells[4] or order,
-            cells[3], clean_agent(agent), domain, STATUS_DONE]
+            cells[3], clean_agent(agent), domain, STATUS_DONE, cells[5] or "",
+            ordered.strftime("%d/%m/%Y") if ordered else ""]
 
 
 def count_done_recordings_from_drive(selected_month, spreadsheet, config, details):
@@ -7166,6 +7168,7 @@ def count_sheet_feature_by_month(config, start_month, end_month, spreadsheet, sm
                    and item["date"].strftime("%Y-%m") in totals}
             if ids:
                 select = ("id,order_id,order_number,business_id:card->>business_id,business_name:card->>business_name,"
+                          "created_at:card->>created_at,project_manager:card->project_manager->>name,"
                           "project:card->>project_number,agent:card->sales_agent->>name,email:card->sales_agent->>email")
                 cards = {c["order_id"]: c for c in nimbus_reports.orders(_supabase_request, select=select)
                          if c["order_id"] in ids}
@@ -7176,7 +7179,8 @@ def count_sheet_feature_by_month(config, start_month, end_month, spreadsheet, sm
                 if details is not None:
                     card = cards.get(item.get("order_id"), {})
                     row = [card.get("business_name"), card.get("business_id") or "", "",
-                           card.get("project") or "", card.get("order_number")]
+                           card.get("project") or "", card.get("order_number"), card.get("project_manager"),
+                           nimbus_recording_sync.export_order_date(card)]
                     details.append(completed_row(item["date"], config["label"], row,
                                                  agent=card.get("agent") or card.get("email"),
                                                  domain=item.get("domain") or ""))
@@ -9438,7 +9442,7 @@ def daily_completed_features():
 def completed_features_excel(report, rows):
     from services.report_excel import text_workbook
     return text_workbook("פיצ'רים לאחר ביצוע", report["headers"], rows,
-                         (18, 34, 34, 18, 25, 22, 34, 22, 14))
+                         (18, 34, 34, 18, 25, 22, 34, 22, 14, 24, 18))
 
 
 @app.post("/features-report-send")

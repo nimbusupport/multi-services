@@ -44,7 +44,7 @@ const CANCEL_HEADERS = [
   "תאריך ביטול",
   "נייד איש קשר",
   "סטטוס בק אופיס הוט",
-  "חודש סגירת פרויקט",
+  "תאריך הזמנה",
   "הערות",
   "מספר אתר",
   'מת"ל'
@@ -579,6 +579,7 @@ function timeMonthlyReport() {
     if (!isFinite(ts)) return;
     const dt = new Date(ts);
     if (dt >= firstOfPrev && dt <= endOfPrev) {
+      r[10] = orderDate_(r[10]);
       r[13] = cleanAgent_(r[13]);
       selected.push(r);
     }
@@ -699,6 +700,9 @@ function tryMoveToCancel_(sourceSheet, row1Based, reason) {
 
     case "תאריך ביטול":
       return new Date();
+
+    case "תאריך הזמנה":
+      return orderDate_(sourceRange.getValues()[0][6]);
 
     case "נייד איש קשר":
       return pickFirstAvailable_(srcHeaders, rowVals, ["נייד איש קשר","טלפון","נייד","מספר טלפון"]);
@@ -1252,7 +1256,7 @@ function sweepSms_(preview) {
       const v = range.getDisplayValues()[0];
       const now = new Date();
       const output = [v[0],v[1],v[3],v[4],NIMBUS_NO_TEXT,SMS_SHEET_NAME,NIMBUS_NO_TEXT,now,
-                      v[2],"","",smsTimeoutNotes_(cancellationNotes_(SMS_SHEET_NAME,headers,v)),v[14],cancellationAgent_(SMS_SHEET_NAME,headers,v)];
+                      v[2],"",orderDate_(row[6]),smsTimeoutNotes_(cancellationNotes_(SMS_SHEET_NAME,headers,v)),v[14],cancellationAgent_(SMS_SHEET_NAME,headers,v)];
       const dest = cancel.getLastRow()+1;
       if (dest>cancel.getMaxRows()) cancel.insertRowsAfter(dest-1,1);
       const target = cancel.getRange(dest,1,1,CANCEL_HEADERS.length);
@@ -1261,7 +1265,7 @@ function sweepSms_(preview) {
       target.setValues([output.map(x=>typeof x==="string" && x.startsWith("=") ? "'"+x : x)]);
       SpreadsheetApp.flush();
       const written = target.getDisplayValues()[0];
-      if (![0,1,2,3,4,5,6,8,11,12,13].every(j => written[j]===output[j]) || !written[7])
+      if (![0,1,2,3,4,5,6,8,10,11,12,13].every(j => written[j]===output[j]) || !written[7])
         throw new Error("לא ניתן לאמת את שורת הביטול");
       seen.add(key);
       const current=range.getValues()[0];
@@ -1307,6 +1311,7 @@ function weeklyCancellationRows_(sheet, day) {
     if (date < first || date > day) return;
     const row = rows[i + 1];
     row[7] = date.split("-").reverse().join("\\");
+    row[10] = orderDate_(row[10]);
     row[13] = cleanAgent_(row[13]);
     data.push(row);
   });
