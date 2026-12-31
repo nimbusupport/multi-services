@@ -40,7 +40,7 @@ from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 from dotenv import load_dotenv
-from flask import session, redirect, url_for
+from flask import g, session, redirect, url_for
 from services import nimbus_bot_sync, nimbus_features, nimbus_forms, nimbus_order_inbox, nimbus_recording_sync
 from services import nimbus_recordings, nimbus_reports, nimbus_sms_sheet, nimbus_f2m, sms_lookup
 from services import nimbus_storage
@@ -1337,8 +1337,21 @@ def access_level_from_allowed_pages(values):
     return ACCESS_LEVEL_READ_WRITE
 
 
-def build_allowed_pages_payload(pages, access_level, role):
+NIMBUS_TECHNICIAN_PREFIX = "nimbus_technician:"
+
+
+def stored_nimbus_technician(pages):
+    values = [pages] if isinstance(pages, str) else pages or []
+    for value in values:
+        if isinstance(value, str) and value.startswith(NIMBUS_TECHNICIAN_PREFIX):
+            return value[len(NIMBUS_TECHNICIAN_PREFIX):].strip()
+    return ""
+
+
+def build_allowed_pages_payload(pages, access_level, role, nimbus_technician=""):
     metadata = [EXPLICIT_PAGES_TOKEN, EXPLICIT_PORTAL_PERMISSION_TOKEN, access_level_token(access_level)]
+    if "nimbus_360" in pages and nimbus_technician:
+        metadata.append(NIMBUS_TECHNICIAN_PREFIX + nimbus_technician)
     if role == "admin_no_user_management":
         metadata.append(LIMITED_ADMIN_TOKEN)
     return sorted(pages + metadata)
@@ -1754,7 +1767,9 @@ def enforce_page_access():
     page_key = route_page_key(request.path)
     if not page_key or user_can_access_page(page_key):
         return None
-    if request.path.endswith("-data") or request.method != "GET" or request.path.startswith("/support-ticket-attachment"):
+    if (request.path.endswith("-data") or request.method != "GET"
+            or request.path.startswith("/support-ticket-attachment")
+            or request.endpoint == "user_management_nimbus_technicians"):
         return api_error("אין הרשאה לגשת לעמוד זה", 403, "access_denied")
     return redirect(first_allowed_route())
 
@@ -2367,6 +2382,7 @@ def normalize_user_profile_row(row):
         "role": role,
         "group_code": (row.get("group_code") or "").strip(),
         "allowed_pages": allowed_pages,
+        "nimbus_technician": stored_nimbus_technician(stored_pages),
         "access_level": access_level,
         "landing_page": normalize_landing_page((row.get("landing_page") or "").strip(), allowed_pages),
         "scope_type": (row.get("scope_type") or "").strip(),
@@ -2732,7 +2748,7 @@ def set_user_management_profile_active(user_id, active):
     )
     return get_user_profile_by_id(normalized_user_id) or {**profile, "active": bool(active)}
 
-def update_user_management_profile(user_id, email, full_name, role, group_code, allowed_pages, landing_page, scope_type, scope_value, access_level):
+def update_user_management_profile(user_id, email, full_name, role, group_code, allowed_pages, landing_page, scope_type, scope_value, access_level, nimbus_technician=None):
     normalized_user_id = str(user_id or "").strip()
     if not normalized_user_id:
         raise ValueError("מזהה משתמש חסר")
@@ -2761,6 +2777,7 @@ def update_user_management_profile(user_id, email, full_name, role, group_code, 
     if existing_profile and existing_profile.get("id") != normalized_user_id:
         raise ValueError("כבר קיים חשבון עם האימייל הזה")
 
+    technician = selected_nimbus_technician(allowed_pages, nimbus_technician, profile)
     update_supabase_auth_user(
         normalized_user_id,
         {
@@ -2779,7 +2796,7 @@ def update_user_management_profile(user_id, email, full_name, role, group_code, 
             "full_name": full_name,
             "role": persisted_role,
             "group_code": group_code,
-            "allowed_pages": build_allowed_pages_payload(allowed_pages, access_level, role),
+            "allowed_pages": build_allowed_pages_payload(allowed_pages, access_level, role, technician),
             "landing_page": landing_page,
             "scope_type": scope_type or None,
             "scope_value": scope_value or None,
@@ -2795,7 +2812,7 @@ def update_user_management_profile(user_id, email, full_name, role, group_code, 
 
     return normalize_user_profile_row(rows[0])
 
-def create_or_refresh_user_invite(email, full_name, role, group_code, allowed_pages, landing_page, scope_type, scope_value, access_level):
+def create_or_refresh_user_invite(email, full_name, role, group_code, allowed_pages, landing_page, scope_type, scope_value, access_level, nimbus_technician=None):
     normalized_email = (email or "").strip().lower()
     allowed_pages = selected_user_management_pages(allowed_pages, role)
     access_level = normalize_access_level(access_level)
@@ -2813,6 +2830,7 @@ def create_or_refresh_user_invite(email, full_name, role, group_code, allowed_pa
     invited_at = datetime.now(timezone.utc).isoformat()
     existing_account = False
     profile = get_user_profile_by_email(normalized_email)
+    technician = selected_nimbus_technician(allowed_pages, nimbus_technician, profile)
     if profile:
         existing_account = True
         user_id = profile["id"]
@@ -2824,7 +2842,7 @@ def create_or_refresh_user_invite(email, full_name, role, group_code, allowed_pa
                 "full_name": full_name,
                 "role": persisted_role,
                 "group_code": group_code,
-                "allowed_pages": build_allowed_pages_payload(allowed_pages, access_level, role),
+                "allowed_pages": build_allowed_pages_payload(allowed_pages, access_level, role, technician),
                 "landing_page": landing_page,
                 "scope_type": scope_type or None,
                 "scope_value": scope_value or None,
@@ -2865,7 +2883,7 @@ def create_or_refresh_user_invite(email, full_name, role, group_code, allowed_pa
                 "full_name": full_name,
                 "role": persisted_role,
                 "group_code": group_code,
-                "allowed_pages": build_allowed_pages_payload(allowed_pages, access_level, role),
+                "allowed_pages": build_allowed_pages_payload(allowed_pages, access_level, role, technician),
                 "landing_page": landing_page,
                 "scope_type": scope_type or None,
                 "scope_value": scope_value or None,
@@ -8155,6 +8173,7 @@ def login():
             session["landing_page"] = auth.get("landing_page") or ""
             session["full_name"] = auth.get("full_name") or ""
             profile = get_user_profile_by_email(auth["username"])
+            session["profile_id"] = profile["id"] if profile else None
             if profile:
                 _supabase_request(
                     "PATCH",
@@ -8268,12 +8287,49 @@ def home():
     return render_template("home.html", current_user=session.get("username", ""), show_user_management_card=support_user_can_manage_users())
 
 
+@app.before_request
+def enforce_nimbus_technician():
+    if not session.get("logged_in") or not request.path.startswith("/nimbus-360-central"):
+        return None
+    # Re-read the managed account so changes apply to existing login sessions too.
+    try:
+        profile_id = session.get("profile_id")
+        profile = (get_user_profile_by_id(profile_id) if profile_id
+                   else get_user_profile_by_email(session.get("username")))
+        if not profile:
+            if profile_id:
+                return api_error("אין הרשאה לגשת לעמוד זה", 403, "access_denied")
+            return None
+        if not profile["active"] or ("nimbus_360" not in profile["allowed_pages"] and not current_user_is_root_admin()):
+            return api_error("אין הרשאה לגשת לעמוד זה", 403, "access_denied")
+        g.nimbus_technician = profile.get("nimbus_technician", "")
+        if profile.get("access_level") in (ACCESS_LEVEL_READ_ONLY, ACCESS_LEVEL_READ_WRITE):
+            if session.get("access_level") != profile["access_level"]:
+                session["access_level"] = profile["access_level"]
+        number = (request.view_args or {}).get("order_number")
+        if not g.nimbus_technician or not number:
+            return None
+        card = get_nimbus_customer_card(number) if nimbus_forms.ORDER_NUMBER.fullmatch(number) else None
+        if not card or (card.get("technician_name") or "").strip() != g.nimbus_technician:
+            return api_error("ההזמנה לא נמצאה", 404, "order_not_found")
+        if request.method == "PATCH":
+            payload = request.get_json(silent=True)
+            if isinstance(payload, dict) and payload.get("order_id") and payload["order_id"] != card.get("order_id"):
+                return api_error("ההזמנה לא נמצאה", 404, "order_not_found")
+        g.nimbus_checked_card = card
+    except (requests.RequestException, RuntimeError, ValueError, KeyError, TypeError, AttributeError,
+            nimbus_forms.FormsConfigurationError, nimbus_forms.FormsResponseError) as exc:
+        app.logger.warning("Nimbus access check failed (%s)", type(exc).__name__)
+        return api_error("לא ניתן לבדוק את הרשאות Nimbus 360 כרגע", 503, "access_unavailable")
+
+
 @app.get("/nimbus-360-central")
 def nimbus_360_central():
     if not session.get("logged_in"):
         return redirect(url_for("login"))
     can_edit_domain = nimbus_order_inbox.enabled() and current_user_can_write()
-    return render_template("nimbus_360.html", can_edit_domain=can_edit_domain)
+    return render_template("nimbus_360.html", can_edit_domain=can_edit_domain,
+                           nimbus_technician=g.get("nimbus_technician", ""))
 
 
 @app.post("/api/nimbus-360/forms/orders")
@@ -8304,6 +8360,9 @@ def nimbus_360_receive_orders():
 
 
 def get_nimbus_customer_card(order_number):
+    checked = g.get("nimbus_checked_card")
+    if checked and checked.get("order_number") == order_number and request.method != "PATCH":
+        return checked
     if nimbus_order_inbox.enabled():
         return nimbus_order_inbox.find(_supabase_request, order_number, single=True)
     return nimbus_forms.get_customer_card(order_number)
@@ -8452,6 +8511,56 @@ def nimbus_pbx_password(order_number):
     return jsonify(ok=True, password=password), 200, {"Cache-Control": "private, no-store"}
 
 
+def manual_pbx_creator():
+    return (session.get("full_name") or session.get("username") or "").strip()
+
+
+@app.patch("/nimbus-360-central/customer/<order_number>/business")
+@app.post("/nimbus-360-central/customer/<order_number>/pbx/manual")
+def nimbus_customer_edit(order_number):
+    if not (session.get("logged_in") and user_can_access_page("nimbus_360") and current_user_can_write()
+            and request.headers.get("Origin") == request.host_url.rstrip("/")):
+        return api_error("אין הרשאה לעריכת הכרטיס", 403, "access_denied")
+    manual = request.method == "POST"
+    if not nimbus_order_inbox.enabled() or (manual and not shared_pbx_enabled()):
+        return api_error("השמירה בשרת אינה זמינה כרגע", 503, "storage_unavailable")
+    data = request.get_json(silent=True)
+    if (not nimbus_forms.ORDER_NUMBER.fullmatch(order_number) or not isinstance(data, dict)
+            or not isinstance(data.get("order_id"), str) or (request.content_length or 0) > 65536):
+        return api_error("נתוני הזמנה לא תקינים", 400, "invalid_order")
+    try:
+        order_id = str(UUID(data["order_id"]))
+    except ValueError:
+        return api_error("מזהה הזמנה לא תקין", 400, "invalid_order")
+    try:
+        if manual:
+            record = nimbus_pbx.manual_setup(order_number, data, manual_pbx_creator(), israel_now())
+        else:
+            changes = nimbus_order_inbox.business_changes(data.get("changes"))
+            previous = data.get("previous")
+            if not isinstance(previous, dict) or not changes.keys() <= previous.keys():
+                raise ValueError("יש לרענן את הכרטיס לפני העריכה")
+    except ValueError as exc:
+        message = "יש לבדוק את פרטי המרכזייה, תאריך ההקמה ומספרי השלוחות" if manual else str(exc)
+        return api_error(message, 400, "invalid_fields")
+    try:
+        technician = g.get("nimbus_technician") or None
+        if manual:
+            saved = nimbus_pbx.store(pbx_request, record, manual_order_id=order_id, technician=technician)
+        else:
+            saved = _supabase_request("POST", "rpc/nimbus_edit_business", json_body={
+                "p_order": order_number, "p_id": order_id, "p_technician": technician,
+                "p_changes": changes, "p_previous": {k: previous[k] for k in changes},
+            }).json() is True
+    except (RuntimeError, requests.RequestException, ValueError, KeyError, TypeError):
+        return api_error("לא ניתן לאמת את השמירה כרגע. יש לרענן את הכרטיס", 502, "save_failed")
+    if not saved:
+        message = ("כבר קיימת מרכזייה או שהדומיין אינו תואם להזמנה. יש לרענן את הכרטיס" if manual
+                   else "פרטי ההזמנה השתנו. יש לרענן את הכרטיס")
+        return api_error(message, 409, "order_changed")
+    return jsonify(ok=True), 200, {"Cache-Control": "no-store"}
+
+
 @app.get("/nimbus-360-central/customer/<order_number>")
 def nimbus_360_customer(order_number):
     if not session.get("logged_in"):
@@ -8493,6 +8602,11 @@ def nimbus_360_customer(order_number):
         "nimbus_360_customer.html", card=card, error=error, domain_edit_url=domain_edit_url,
         pbx=pbx, pbx_enabled=pbx_enabled, pbx_error=pbx_error, pbx_can_reveal=may_view_pbx_passwords(),
         pbx_can_view_extension=may_view_pbx_extension(),
+        pbx_can_create=bool(domain_edit_url and shared_pbx_enabled() and card.get("order_id")),
+        pbx_creator=manual_pbx_creator(),
+        business_previous={key: card.get(key) for key in (
+            "phone_range", "phone_range_start", "discrete_phone_numbers", "contact_name", "phone"
+        )} if card and domain_edit_url else {},
         studio_status=customer_studio_status(card),
         cancellations=customer_cancellations(card),
         missing_project=bool(card and not nimbus_recording_sync.export_project_number(card)),
@@ -8813,7 +8927,8 @@ def nimbus_360_central_data():
             if query:
                 customers, next_after = nimbus_order_inbox.find(_supabase_request, query), None
             else:
-                customers, next_after = nimbus_order_inbox.customer_page(_supabase_request, after)
+                customers, next_after = nimbus_order_inbox.customer_page(
+                    _supabase_request, after, technician=g.get("nimbus_technician"))
         elif query:
             customers, next_after = nimbus_forms.find_customers(query), None
         else:
@@ -8829,6 +8944,9 @@ def nimbus_360_central_data():
         app.logger.warning("Nimbus Forms request failed: %s", detail)
         return api_error("לא ניתן לטעון את הלקוחות מ־Nimbus Forms כרגע", 502, "forms_unavailable")
 
+    technician = g.get("nimbus_technician")
+    if technician:
+        customers = [c for c in customers if (c.get("technician_name") or "").strip() == technician]
     response = jsonify({
         "ok": True,
         "customers": customers,
@@ -8895,6 +9013,54 @@ def user_management_page():
     return render_template("user_management.html", page_groups=PAGE_GROUPS, current_user=session.get("username", ""))
 
 
+NIMBUS_TECHNICIANS_CACHE = {}
+
+
+def nimbus_technician_names():
+    cached = cache_get(NIMBUS_TECHNICIANS_CACHE)
+    if cached is not None:
+        return cached
+    names = set()
+    cursor = "0"
+    while cursor is not None:
+        if nimbus_order_inbox.enabled():
+            rows, cursor = nimbus_order_inbox.page(
+                _supabase_request, cursor, limit=500, select="id,technician_name:card->>technician_name")
+        else:
+            rows, cursor = nimbus_forms.load_customer_page(cursor)
+        for row in rows:
+            name = (row.get("technician_name") or "").strip()
+            if name:
+                names.add(name)
+    return cache_set(NIMBUS_TECHNICIANS_CACHE, sorted(names), 60)
+
+
+def selected_nimbus_technician(pages, selected, profile):
+    if "nimbus_360" not in pages:
+        return ""
+    previous = (profile or {}).get("nimbus_technician", "")
+    if selected is None:
+        return previous
+    if not isinstance(selected, str):
+        raise ValueError("בחירת טכנאי אינה תקינה")
+    name = selected.strip()
+    if name and name != previous and name not in nimbus_technician_names():
+        raise ValueError("יש לבחור טכנאי מרשימת Nimbus 360")
+    return name
+
+
+@app.get("/user-management/nimbus-technicians")
+def user_management_nimbus_technicians():
+    if not session.get("logged_in") or not support_user_can_manage_users():
+        return api_error("אין הרשאה לניהול משתמשים", 403, "access_denied")
+    try:
+        return jsonify(ok=True, technicians=nimbus_technician_names()), 200, {"Cache-Control": "no-store"}
+    except (requests.RequestException, RuntimeError, ValueError, KeyError, TypeError,
+            nimbus_forms.FormsConfigurationError, nimbus_forms.FormsResponseError) as exc:
+        app.logger.warning("Nimbus technician list unavailable (%s)", type(exc).__name__)
+        return api_error("טעינת רשימת הטכנאים נכשלה", 502, "technicians_unavailable")
+
+
 @app.route("/user-management-data")
 def user_management_data():
     if not session.get("logged_in"):
@@ -8948,6 +9114,7 @@ def user_management_invite():
             scope_type,
             scope_value,
             access_level,
+            nimbus_technician=payload.get("nimbus_technician"),
         )
     except ValueError as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400
@@ -9017,7 +9184,13 @@ def change_user_permission(user_id):
         params = {"id": f"eq.{user_id}"}
         if profile["updated_at"]:
             params["updated_at"] = f"eq.{profile['updated_at']}"
-        changes = {"allowed_pages": build_allowed_pages_payload(allowed, profile["access_level"], profile["role"])}
+        selected = payload.get("nimbus_technician") if page == "nimbus_360" else None
+        try:
+            technician = selected_nimbus_technician(allowed, selected, profile)
+        except ValueError as exc:
+            return api_error(str(exc), 400)
+        changes = {"allowed_pages": build_allowed_pages_payload(
+            allowed, profile["access_level"], profile["role"], technician)}
         landing = normalize_landing_page(profile["landing_page"], allowed)
         if landing != profile["landing_page"]:
             changes["landing_page"] = landing
@@ -9069,6 +9242,7 @@ def user_management_update(user_id):
             scope_type,
             scope_value,
             access_level,
+            nimbus_technician=payload.get("nimbus_technician"),
         )
     except ValueError as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400

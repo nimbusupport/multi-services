@@ -221,7 +221,7 @@
   }
 
   function addFilterOptions(customer) {
-    addOption(technicianFilter, technicianName(customer));
+    if (!technicianFilter.disabled) addOption(technicianFilter, technicianName(customer));
     addOption(statusFilter, statusText(customer.status));
   }
 
@@ -447,7 +447,120 @@
     return hide;
   }
 
+  async function saveCardForm(form, method, fields) {
+    const submit = form.querySelector('[type="submit"]');
+    if (submit.disabled) return;
+    const notice = form.querySelector('[role="status"]');
+    submit.disabled = true;
+    notice.textContent = "שומר…";
+    try {
+      const response = await fetch(form.dataset.url, {
+        method, cache: "no-store", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({order_id: form.dataset.orderId, ...fields}),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok) {
+        notice.textContent = data.message || "לא ניתן לשמור את הפרטים";
+        submit.disabled = false;
+        return;
+      }
+      if (form.id === "manual-pbx") {
+        form.reset();
+        history.replaceState(history.state, "", "#card-pbx-body");
+      }
+      location.reload();
+    } catch {
+      notice.textContent = "לא ניתן לאמת את השמירה. יש לרענן את הכרטיס";
+      submit.disabled = false;
+    }
+  }
+
+  function setupBusinessEditor(form) {
+    const edit = byId("edit-business");
+    function toggle(open) {
+      form.hidden = !open;
+      byId("business-details").hidden = open;
+      edit.setAttribute("aria-expanded", String(open));
+      form.reset();
+      form.querySelector('[role="status"]').textContent = "";
+      if (open) form.elements.phone_range.focus();
+      else edit.focus();
+    }
+    edit.addEventListener("click", () => toggle(form.hidden));
+    byId("cancel-business").addEventListener("click", () => toggle(false));
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const changes = {};
+      for (const input of form.querySelectorAll("input")) {
+        if (input.value !== input.defaultValue) changes[input.name] = input.value;
+      }
+      if (!Object.keys(changes).length) return toggle(false);
+      saveCardForm(form, "PATCH", {changes, previous: JSON.parse(form.dataset.previous)});
+    });
+  }
+
+  function setupManualPbx(form) {
+    const list = form.querySelector("[data-extension-list]");
+    const add = form.querySelector("[data-add-extension]");
+    const created = form.elements.created;
+    const formatter = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Asia/Jerusalem", dateStyle: "short", timeStyle: "short",
+    });
+    let pickedTime = false;
+    function setTime() {
+      const now = formatter.format(new Date()).replace(" ", "T");
+      created.max = now;
+      if (!pickedTime) created.value = now;
+    }
+    created.addEventListener("input", () => { pickedTime = true; });
+    byId("card-pbx-toggle").addEventListener("click", setTime);
+    setTime();
+    const domain = form.elements.domain;
+    const username = form.elements.username;
+    let suggested = "";
+    function suggestLogin() {
+      if (username.value && username.value !== suggested) return;
+      suggested = domain.value.trim() ? "cdruser@" + domain.value.trim() + ".nimbusip.com" : "";
+      username.value = suggested;
+    }
+    domain.addEventListener("input", suggestLogin);
+    suggestLogin();
+    function syncButtons() {
+      add.disabled = list.children.length >= 100;
+      for (const button of list.querySelectorAll("button")) button.disabled = list.children.length === 1;
+    }
+    function appendLine(focus) {
+      const row = byId("extension-inputs").content.firstElementChild.cloneNode(true);
+      row.querySelector("button").addEventListener("click", () => { row.remove(); syncButtons(); });
+      list.append(row);
+      syncButtons();
+      if (focus) row.querySelector("input").focus();
+    }
+    appendLine(false);
+    add.addEventListener("click", () => appendLine(true));
+    window.addEventListener("pagehide", () => {
+      for (const input of form.querySelectorAll('[type="password"]')) input.value = "";
+    });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const extensions = Array.from(list.children, row => {
+        const [number, password] = row.querySelectorAll("input");
+        return {number: number.value.trim(), password: password.value};
+      });
+      if (new Set(extensions.map(line => line.number)).size !== extensions.length) {
+        form.querySelector('[role="status"]').textContent = "מספרי השלוחות חייבים להיות שונים";
+        return;
+      }
+      saveCardForm(form, "POST", {
+        domain: domain.value.trim(), username: username.value.trim(), password: form.elements.password.value,
+        created: pickedTime ? created.value : "", extensions,
+      });
+    });
+  }
+
   function setupCustomerCard() {
+    if (byId("business-editor")) setupBusinessEditor(byId("business-editor"));
+    if (byId("manual-pbx")) setupManualPbx(byId("manual-pbx"));
     const player = byId("recording-player");
     if (player) setupRecordingPlayer(player);
     for (const link of document.querySelectorAll("[data-card-back]")) {
@@ -479,6 +592,10 @@
       });
     }
 
+    if (location.hash === "#card-pbx-body" && pbx) {
+      byId("card-pbx-toggle").click();
+      history.replaceState(history.state, "", location.pathname + location.search);
+    }
     for (const field of main.querySelectorAll('[data-format="date"]')) {
       field.textContent = formattedDate(field.textContent);
     }
@@ -681,7 +798,7 @@
     form.elements.customer_domain.defaultValue = domain;
     setupDomainEditor(field, {
       orderId: customer.order_id,
-      onSave: (savedDomain) => updateCustomerDomains(new Map([[customer.order_id, savedDomain]])),
+      onSave: (savedDomain) => updateCustomerDetails(new Map([[customer.order_id, {domain_number: savedDomain}]])),
     });
     return field;
   }
@@ -862,18 +979,14 @@
     }
   }
 
-  function updateCustomerDomains(latest) {
-    const refreshDomain = (customer) => {
-      const domain = latest.get(customer.order_id);
-      return latest.has(customer.order_id) && domain !== customer.domain_number
-        ? { ...customer, domain_number: domain }
-        : customer;
-    };
+  function updateCustomerDetails(latest) {
+    const refresh = customer => latest.has(customer.order_id)
+      ? { ...customer, ...latest.get(customer.order_id) } : customer;
     for (const orderId of latest.keys()) {
       const customer = listOrders.get(orderId);
-      if (customer) listOrders.set(orderId, refreshDomain(customer));
+      if (customer) listOrders.set(orderId, refresh(customer));
     }
-    exactMatches = exactMatches.map(refreshDomain);
+    exactMatches = exactMatches.map(refresh);
     updateList();
   }
 
@@ -881,7 +994,7 @@
     if (!event.persisted || !openedOrderNumber) return;
     try {
       const data = await fetchCustomers({ order_number: openedOrderNumber });
-      updateCustomerDomains(new Map(data.customers.map((customer) => [customer.order_id, customer.domain_number])));
+      updateCustomerDetails(new Map(data.customers.map(customer => [customer.order_id, customer])));
     } catch {
       // A failed refresh leaves the restored list available.
     }

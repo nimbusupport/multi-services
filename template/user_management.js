@@ -4,6 +4,10 @@ const inviteMessage = document.getElementById("invite-message");
 const usersMessage = document.getElementById("users-message");
 const refreshUsersButton = document.getElementById("refresh-users");
 const pagesHost = document.getElementById("invite-pages");
+const nimbusAssignment = document.getElementById("nimbus-assignment");
+const nimbusTechnician = document.getElementById("invite-nimbus-technician");
+const quickDialog = document.getElementById("nimbus-quick-dialog");
+const quickTechnician = document.getElementById("quick-nimbus-technician");
 const roleSelect = document.getElementById("invite-role");
 const landingPageSelect = document.getElementById("invite-landing-page");
 const groupSelect = document.getElementById("invite-group-code");
@@ -134,7 +138,45 @@ function setPagesExpanded(expanded) {
   }
 }
 
+let technicianRequest;
+function technicianNames() {
+  if (!technicianRequest) {
+    technicianRequest = fetch("/user-management/nimbus-technicians", {cache: "no-store"})
+      .then(async response => {
+        const data = await readJson(response);
+        if (!response.ok || !Array.isArray(data.technicians)) throw new Error("טעינת רשימת הטכנאים נכשלה");
+        return data.technicians.sort((a, b) => a.localeCompare(b, "he"));
+      }).catch(error => {
+        technicianRequest = null;
+        throw error;
+      });
+  }
+  return technicianRequest;
+}
+
+async function populateTechnicians(select, current) {
+  const loading = new Option("טוען טכנאים…", "");
+  select.replaceChildren(loading);
+  select.disabled = true;
+  try {
+    const names = await technicianNames();
+    if (!select.contains(loading)) return;
+    const options = [new Option("כל הטכנאים", ""), ...names.map(name => new Option(name, name))];
+    if (current && !names.includes(current)) options.push(new Option(current, current));
+    select.replaceChildren(...options);
+    select.value = current;
+    select.disabled = !viewerCanWrite;
+  } catch {
+    if (select.contains(loading)) loading.text = "טעינת הטכנאים נכשלה. יש לרענן את הדף";
+  }
+}
+
 function updatePagesSummary() {
+  const enabled = checkedPages().includes("nimbus_360");
+  nimbusAssignment.hidden = !enabled;
+  if (enabled && !nimbusTechnician.options.length) {
+    populateTechnicians(nimbusTechnician, currentUsersById.get(currentEditUserId)?.nimbus_technician || "");
+  }
   if (!pagesToggleSummary) {
     return;
   }
@@ -258,6 +300,7 @@ function renderLandingOptions(selectedValue = "") {
 }
 
 function renderPageOptions() {
+  nimbusTechnician.replaceChildren();
   pagesHost.innerHTML = PAGE_GROUPS.map((group) => `
     <section class="permission-group">
       <h3 class="permission-group-title">${group.title}</h3>
@@ -410,7 +453,8 @@ function permissionControls(user) {
   const keys = user.allowed_pages || [];
   const editable = viewerCanWrite && !savingPermissions.has(user.id);
   const pills = keys.map(key => {
-    const label = escapeHtml(pageLabel(key));
+    const label = escapeHtml(key === "nimbus_360"
+      ? pageLabel(key) + " · " + (user.nimbus_technician || "כל הטכנאים") : pageLabel(key));
     const remove = editable && keys.length > 1
       ? `<button type="button" class="remove-page" data-page="${escapeHtml(key)}" aria-label="הסר הרשאה לעמוד ${label}" title="הסר הרשאה">×</button>`
       : "";
@@ -428,16 +472,32 @@ function permissionControls(user) {
   return `<div class="inline-pages" data-user-id="${escapeHtml(user.id)}" aria-busy="${savingPermissions.has(user.id)}">${pills.join("") || "—"}</div>`;
 }
 
+document.getElementById("nimbus-quick-cancel").addEventListener("click", () => quickDialog.close("cancel"));
+
 async function changePermission(control, page, action) {
   const id = control.closest(".inline-pages").dataset.userId;
   const user = currentUsersById.get(id);
   if (!viewerCanWrite || !user || !page || savingPermissions.has(id)) return;
+  let technician;
+  if (action === "add" && page === "nimbus_360") {
+    control.value = "";
+    document.getElementById("nimbus-quick-email").textContent = user.email;
+    const save = quickDialog.querySelector('[value="save"]');
+    save.disabled = true;
+    quickDialog.returnValue = "";
+    quickDialog.showModal();
+    const closed = new Promise(resolve => quickDialog.addEventListener("close", resolve, {once: true}));
+    populateTechnicians(quickTechnician, "").then(() => { save.disabled = quickTechnician.disabled; });
+    await closed;
+    if (quickDialog.returnValue !== "save" || quickTechnician.disabled) return;
+    technician = quickTechnician.value;
+  }
   savingPermissions.add(id);
   renderUsers(currentUsers);
   try {
     const response = await fetch(`/user-management/${encodeURIComponent(id)}/permission`, {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({page, action, expected: [...user.allowed_pages].sort()})
+      body: JSON.stringify({page, action, expected: [...user.allowed_pages].sort(), nimbus_technician: technician})
     });
     const data = await readJson(response);
     if (!response.ok || !data.ok) throw new Error(data.message || data.error || "שמירת ההרשאה נכשלה");
@@ -666,6 +726,7 @@ function collectFormPayload() {
     scope_type: scopeTypeSelect?.value || "",
     scope_value: (scopeValueInput?.value || "").trim(),
     allowed_pages: checkedPages(),
+    nimbus_technician: nimbusAssignment.hidden ? "" : nimbusTechnician.value,
   };
 }
 
@@ -716,6 +777,7 @@ function closeUserLog() {
 }
 
 async function loadUsers() {
+  technicianRequest = null;
   const response = await fetch("/user-management-data");
   const data = await readJson(response);
   if (!response.ok || !data.ok) {
@@ -736,6 +798,10 @@ form.addEventListener("submit", async (event) => {
   setInviteMessage("");
 
   const payload = collectFormPayload();
+  if (!nimbusAssignment.hidden && nimbusTechnician.disabled) {
+    setInviteMessage("יש להמתין לטעינת רשימת הטכנאים לפני השמירה", "error");
+    return;
+  }
   const isEditing = Boolean(currentEditUserId);
   const endpoint = isEditing ? `/user-management/${currentEditUserId}/update` : "/user-management-invite";
 

@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap">
   <link rel="stylesheet" href="/home.css">
-  <link rel="stylesheet" href="/user_management.css?v=20261222">
+  <link rel="stylesheet" href="/user_management.css?v=20261231">
 </head>
 <body class="dashboard-page user-management-page">
   {% set active_nav = "dashboard" %}
@@ -250,6 +250,12 @@
           </div>
         </fieldset>
 
+        <div id="nimbus-assignment" hidden>
+          <label>
+            <span>התקנות להצגה ב־Nimbus 360 Central</span>
+            <select id="invite-nimbus-technician"></select>
+          </label>
+        </div>
         <p id="invite-message" class="form-message"></p>
 
         <div class="primary-actions">
@@ -293,6 +299,20 @@
   </div>
 
   <script id="permission-groups" type="application/json">{{ page_groups|tojson }}</script>
-  <script src="/user_management.js?v=20261227"></script>
+  <dialog id="nimbus-quick-dialog" class="panel" aria-labelledby="nimbus-quick-title">
+    <form method="dialog" class="user-form">
+      <strong id="nimbus-quick-title">הוספת הרשאה ל־Nimbus 360 Central</strong>
+      <bdi id="nimbus-quick-email"></bdi>
+      <label>
+        <span>התקנות להצגה</span>
+        <select id="quick-nimbus-technician"></select>
+      </label>
+      <div class="primary-actions">
+        <button class="submit-btn" value="save">שמירת הרשאה</button>
+        <button type="button" class="ghost-btn" id="nimbus-quick-cancel">ביטול</button>
+      </div>
+    </form>
+  </dialog>
+  <script src="/user_management.js?v=20261231"></script>
 </body>
 </html>

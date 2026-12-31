@@ -17,6 +17,7 @@ class LocalPbxTest(TestCase):
             "order": {"order_number": number, "project_number": "123"},
             "customer": {"business_name": "לקוח בדיקה"}}})
         for mocked in (patch.object(app, "local_pbx_enabled", return_value=True),
+                       patch.object(app, "get_user_profile_by_email", return_value=None),
                        patch.object(app, "get_nimbus_customer_card", return_value=card),
                        patch.object(nimbus_pbx, "load", return_value=self.sample),
                        patch.object(app, "register_service_activity")):
@@ -107,7 +108,8 @@ class LocalPbxTest(TestCase):
         self.login("read_write")
         with patch.object(nimbus_pbx, "load", return_value=None):
             html = self.client.get(self.path).get_data(as_text=True)
-            self.assertIn("עדיין לא התקבלו", html)
+            self.assertNotIn("עדיין לא התקבלו", html)
+            self.assertIn("פרטי הקמה", html)
             self.assertNotIn("data-pbx-target", html)
 
     def test_shared_handoff(self):

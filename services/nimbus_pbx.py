@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 from zoneinfo import ZoneInfo
 
 
@@ -94,10 +95,43 @@ def valid_setup(record):
         return False
 
 
-def store(request, record):
+def manual_setup(order, payload, creator, now):
+    stamp = payload.get("created")
+    created = now
+    if stamp:
+        if not isinstance(stamp, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d", stamp):
+            raise ValueError("Invalid creation date")
+        created = datetime.fromisoformat(stamp).replace(tzinfo=ZoneInfo("Asia/Jerusalem"))
+        if datetime.fromtimestamp(created.timestamp(), created.tzinfo) != created or created > now:
+            raise ValueError("Invalid creation date")
+    lines = payload.get("extensions")
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 100:
+        raise ValueError("Invalid extensions")
+    extensions = {}
+    for line in lines:
+        if not isinstance(line, dict) or not isinstance(line.get("number"), str):
+            raise ValueError("Invalid extension")
+        number = line["number"].strip()
+        if number in extensions or not isinstance(line.get("password"), str) or not line["password"].strip():
+            raise ValueError("Invalid extension")
+        extensions[number] = line["password"]
+    record = dict(order=order, run_id=secrets.token_hex(16), created_by=creator,
+                  domain_created_at=created.isoformat(), extensions=extensions,
+                  domain=payload.get("domain"), username=payload.get("username"), password=payload.get("password"))
+    if not valid_setup(record) or not record["username"].strip() or not record["password"].strip():
+        raise ValueError("Invalid PBX fields")
+    return record
+
+
+def store(request, record, *, manual_order_id=None, technician=None):
     encrypted = _cipher().encrypt(json.dumps(record, ensure_ascii=False).encode()).decode()
-    ok = request("POST", "rpc/nimbus_store_pbx", json_body={
+    body = {
         "p_order": record["order"], "p_domain": record["domain"], "p_run": record["run_id"],
         "p_created": record["domain_created_at"], "p_data": encrypted,
-    }).json()
+    }
+    rpc = "rpc/nimbus_store_pbx"
+    if manual_order_id is not None:
+        rpc = "rpc/nimbus_create_manual_pbx"
+        body.update(p_id=manual_order_id, p_technician=technician)
+    ok = request("POST", rpc, json_body=body).json()
     return ok is True and shared_load(request, record["order"]) == record

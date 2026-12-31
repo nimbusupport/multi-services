@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>כרטיס לקוח | Nimbus 360 Central</title>
   <link rel="icon" type="image/jpeg" href="/favicon/favicon.jpg">
-  <link rel="stylesheet" href="{{ url_for('static', filename='nimbus_360.css') }}?v=20261230-1">
-  <script src="{{ url_for('static', filename='nimbus_360.js') }}?v=20261229-1" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='nimbus_360.css') }}?v=20261231-2">
+  <script src="{{ url_for('static', filename='nimbus_360.js') }}?v=20261231-2" defer></script>
 </head>
 <body>
   {% macro copy_button(label, all_rows=false, hidden=false) -%}
@@ -276,7 +276,58 @@
         {% if pbx_error %}
           <p role="alert">לא ניתן לטעון את פרטי המרכזייה כרגע.</p>
         {% elif not pbx %}
-          <p class="card-empty">עדיין לא התקבלו פרטי מרכזייה להזמנה זו מ־Domain v3.0.</p>
+          {% set known_domain = card.domain_number if card.domain_number and card.domain_number|string|lower not in ('missing','accepted') else '' %}
+          {% if pbx_can_create %}
+          <form id="manual-pbx" class="card-edit" method="post" autocomplete="off"
+                data-order-id="{{ card.order_id }}" data-url="{{ url_for('nimbus_customer_edit', _method='POST', order_number=card.order_number) }}">
+            <div class="pbx-layout">
+              <div class="entry-fields">
+                <h2>פרטי הקמה</h2>
+                <label>דומיין
+                  <input dir="ltr" name="domain" value="{{ known_domain }}" maxlength="63" required {% if known_domain %}readonly{% endif %}>
+                </label>
+                <label>תאריך הקמה <small>שעון ישראל</small>
+                  <input type="datetime-local" name="created" required dir="ltr">
+                </label>
+                <div class="pbx-author">הוקם על ידי <bdi>{{ pbx_creator }}</bdi></div>
+                <h2>כניסת CDR</h2>
+                <label>שם משתמש
+                  <input dir="ltr" name="username" maxlength="256" autocomplete="off" required>
+                </label>
+                <label>סיסמה
+                  <input dir="ltr" type="password" name="password" maxlength="256" autocomplete="new-password" required>
+                </label>
+              </div>
+              <div>
+                <div class="pbx-heading">
+                  <h2>פרטי שלוחות</h2>
+                  <button type="button" data-add-extension>＋ הוספת שלוחה</button>
+                </div>
+                <div class="pbx-lines" data-extension-list></div>
+                <template id="extension-inputs">
+                  <div class="extension-inputs">
+                    <label>שלוחה<input dir="ltr" inputmode="numeric" pattern="[0-9]{1,12}" maxlength="12" required></label>
+                    <label>סיסמה<input dir="ltr" type="password" autocomplete="new-password" maxlength="256" required></label>
+                    <button type="button" data-remove-extension aria-label="הסרת שלוחה">×</button>
+                  </div>
+                </template>
+              </div>
+            </div>
+            <div class="edit-footer">
+              <button class="primary" type="submit">שמירת פרטי מרכזייה</button>
+              <span role="status"></span>
+            </div>
+          </form>
+          {% else %}
+          <div class="pbx-layout">
+            <div><h2>פרטי הקמה</h2><dl>
+              {{ field('דומיין', known_domain, direction='ltr') }}
+              {{ field('תאריך הקמה', '') }}
+              {{ field('הוקם על ידי', '') }}
+            </dl></div>
+            <div><h2>פרטי שלוחות</h2>—</div>
+          </div>
+          {% endif %}
         {% else %}
           <div class="pbx-layout">
             <div>
@@ -351,8 +402,38 @@
 
       <div class="card-columns">
         <section class="card-panel" aria-labelledby="business-title">
-          <h2 id="business-title">פרטי העסק</h2>
-          <dl>
+          <div class="pbx-heading">
+            <h2 id="business-title">פרטי העסק</h2>
+            {% if domain_edit_url and card.order_id %}
+            <button id="edit-business" type="button" aria-controls="business-editor" aria-expanded="false">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M15 5l4 4M4 16 17 3a3 3 0 0 1 4 4L8 20l-5 1Z"/>
+              </svg>עריכה
+            </button>
+            {% endif %}
+          </div>
+          {% if domain_edit_url and card.order_id %}
+          <form id="business-editor" class="card-edit" hidden method="post"
+                data-order-id="{{ card.order_id }}" data-url="{{ url_for('nimbus_customer_edit', _method='PATCH', order_number=card.order_number) }}"
+                data-previous='{{ business_previous|default({})|tojson }}'>
+            <div class="entry-fields">
+              <label>מס׳ מוביל
+                <input name="phone_range" dir="ltr" value="{{ card.phone_range or '' }}" placeholder="0500000000 – 0500000009" maxlength="40">
+              </label>
+              <label>בדיד <small>ניתן להפריד מספרים בפסיקים</small>
+                <input name="discrete_phone_numbers" dir="ltr" value="{{ card.discrete_phone_numbers|join(', ') }}" maxlength="3000">
+              </label>
+              <label>שם הלקוח<input name="contact_name" dir="auto" value="{{ card.contact_name or '' }}" maxlength="150"></label>
+              <label>טלפון נייד<input name="phone" type="tel" dir="ltr" value="{{ card.phone or '' }}" maxlength="32"></label>
+            </div>
+            <div class="edit-footer">
+              <button type="submit" class="primary">שמירה</button>
+              <button type="button" id="cancel-business">ביטול</button>
+              <span role="status"></span>
+            </div>
+          </form>
+          {% endif %}
+          <dl id="business-details">
             {{ field('שם העסק', card.business_name) }}
             {% if pbx and (not card.domain_number or card.domain_number|string|lower in ('missing', 'accepted')) %}
               {{ field('דומיין', pbx.domain, direction='ltr') }}

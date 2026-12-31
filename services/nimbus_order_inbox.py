@@ -1,4 +1,5 @@
 import os
+import re
 from uuid import UUID
 
 from services import nimbus_forms
@@ -70,19 +71,20 @@ def summary(row, card):
     return {**fields, "order_id": row["order_id"]}
 
 
-def page(request, after="0", *, limit, select="id,order_id,card"):
+def page(request, after="0", *, limit, select="id,order_id,card", technician=None):
     rows = request("GET", TABLE, params={
         "select": select,
         "id": f"gt.{after}",
         "order": "id.asc",
         "limit": limit + 1,
+        **({"card->>technician_name": f"eq.{technician}"} if technician else {}),
     }).json()
     return rows[:limit], str(rows[limit - 1]["id"]) if len(rows) > limit else None
 
 
-def customer_page(request, after):
+def customer_page(request, after, *, technician=None):
     limit = INITIAL_PAGE_SIZE if int(after) == 0 else CONTINUATION_PAGE_SIZE
-    rows, cursor = page(request, after, limit=limit, select=SUMMARY_SELECT)
+    rows, cursor = page(request, after, limit=limit, select=SUMMARY_SELECT, technician=technician)
     customers = [summary(row, row) for row in rows]
     return customers, cursor
 
@@ -125,6 +127,39 @@ def domains_by_suffix(request, suffixes):
         domain = str(value or "").strip()
         domains[suffix] = "" if domain.lower() in {"accepted", "missing"} else domain
     return domains
+
+
+def business_changes(fields):
+    allowed = {"phone_range", "discrete_phone_numbers", "phone", "contact_name"}
+    if not isinstance(fields, dict) or not fields or not fields.keys() <= allowed:
+        raise ValueError("יש לבחור שדה לעריכה")
+    changes = {}
+    for key, value in fields.items():
+        if not isinstance(value, str) or len(value) > 3000:
+            raise ValueError("ערך לא תקין")
+        text = value.strip()
+        if key == "contact_name":
+            if len(text) > 150 or not text.isprintable():
+                raise ValueError("שם הלקוח אינו תקין")
+            changes[key] = text
+        elif key == "phone":
+            if text and (len(text) > 32 or not nimbus_forms.whatsapp_number(text)):
+                raise ValueError("מספר הטלפון הנייד אינו תקין")
+            changes[key] = text
+        elif key == "discrete_phone_numbers":
+            numbers = [v.strip() for v in re.split(r"[,;\n]", text) if v.strip()]
+            if len(numbers) > 100 or any(not re.fullmatch(r"\+?[0-9]{3,15}", v) for v in numbers):
+                raise ValueError("יש להזין מספרים בדידים מופרדים בפסיקים")
+            changes[key] = list(dict.fromkeys(numbers))
+        else:
+            numbers = re.split(r"\s*[-–—]\s*", text) if text else []
+            if len(numbers) > 2 or any(not re.fullmatch(r"\+?[0-9]{3,15}", v) for v in numbers):
+                raise ValueError("יש להזין מספר מוביל או טווח של שני מספרים")
+            if len(numbers) == 2 and (len(numbers[0]) != len(numbers[1]) or int(numbers[0]) > int(numbers[1])):
+                raise ValueError("טווח המספרים אינו תקין")
+            changes[key] = " – ".join(numbers)
+            changes["phone_range_start"] = numbers[0] if numbers else None
+    return changes
 
 
 def update_customer_domain(request, order_number, domain, *, order_id=None):

@@ -271,6 +271,24 @@ tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
 .pbx-layout dl { margin: 0 0 1rem; }
 .pbx-layout dl:last-child { margin-bottom: 0; }
 .pbx-lines { max-height: 22rem; overflow: auto; }
+.card-edit .entry-fields, .card-edit label { display: grid; min-width: 0; gap: .4rem; }
+.card-edit .entry-fields { gap: .9rem; align-content: start; }
+.card-edit .entry-fields h2 { margin: 0; }
+.card-edit label, .pbx-author { font-size: .88rem; color: var(--muted); }
+.card-edit input {
+  width: 100%; min-width: 0; min-height: 44px; padding: .5rem .65rem;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--canvas);
+  color: var(--ink); font-size: 1rem;
+}
+.card-edit small { font-size: .8rem; }
+.pbx-author bdi { color: var(--ink); margin-inline-start: .6rem; }
+.edit-footer, .extension-inputs { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.edit-footer { border-block-start: 1px solid var(--line); margin-block-start: 1rem; padding-block-start: .85rem; }
+.extension-inputs { flex-wrap: nowrap; align-items: end; padding: .25rem .1rem .65rem; }
+.extension-inputs label:first-child { flex: 1; }
+.extension-inputs label:nth-child(2) { flex: 2; }
+.extension-inputs button { min-height: 44px; min-width: 40px; font-size: 1.2rem; }
+.card-edit .pbx-layout > div { min-width: 0; }
 .pbx-heading { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; margin-bottom: .8rem; }
 .pbx-heading h2 { margin: 0; }
 .pbx-heading button { display: inline-flex; align-items: center; gap: .4rem; padding: .5rem .8rem; background: var(--layer); color: var(--accent); font-weight: 600; }

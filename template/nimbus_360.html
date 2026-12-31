@@ -6,7 +6,7 @@
   <title>Nimbus 360 Central</title>
   <link rel="icon" type="image/jpeg" href="/favicon/favicon.jpg">
   <link rel="stylesheet" href="{{ url_for('static', filename='nimbus_360.css', v='mobile-search-1') }}">
-  <script src="{{ url_for('static', filename='nimbus_360.js', v='mobile-search-1') }}" defer></script>
+  <script src="{{ url_for('static', filename='nimbus_360.js', v='technician-scope-1') }}" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -101,7 +101,7 @@
         <div class="filters" id="order-filters" role="group" aria-label="סינון הזמנות">
           <div class="filter-field">
             <label for="technician-filter">טכנאי</label>
-            <select id="technician-filter"><option value="">כל הטכנאים</option></select>
+            <select id="technician-filter"{% if nimbus_technician %} disabled{% endif %}><option value="">{{ nimbus_technician or 'כל הטכנאים' }}</option></select>
           </div>
           <div class="filter-field">
             <label for="status-filter">סטטוס</label>
