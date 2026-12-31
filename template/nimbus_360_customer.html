@@ -6,7 +6,7 @@
   <title>כרטיס לקוח | Nimbus 360 Central</title>
   <link rel="icon" type="image/jpeg" href="/favicon/favicon.jpg">
   <link rel="stylesheet" href="{{ url_for('static', filename='nimbus_360.css') }}?v=20261231-2">
-  <script src="{{ url_for('static', filename='nimbus_360.js') }}?v=20261231-2" defer></script>
+  <script src="{{ url_for('static', filename='nimbus_360.js') }}?v=20261231-3" defer></script>
 </head>
 <body>
   {% macro copy_button(label, all_rows=false, hidden=false) -%}
@@ -279,6 +279,7 @@
           {% set known_domain = card.domain_number if card.domain_number and card.domain_number|string|lower not in ('missing','accepted') else '' %}
           {% if pbx_can_create %}
           <form id="manual-pbx" class="card-edit" method="post" autocomplete="off"
+                data-licenses="{{ centrex_licenses }}" data-leading="{{ card.phone_range_start or card.phone_range or '' }}"
                 data-order-id="{{ card.order_id }}" data-url="{{ url_for('nimbus_customer_edit', _method='POST', order_number=card.order_number) }}">
             <div class="pbx-layout">
               <div class="entry-fields">
@@ -300,9 +301,10 @@
               </div>
               <div>
                 <div class="pbx-heading">
-                  <h2>פרטי שלוחות</h2>
+                  <h2>פרטי שלוחות{% if centrex_licenses %} <small>({{ centrex_licenses }} בהזמנה)</small>{% endif %}</h2>
                   <button type="button" data-add-extension>＋ הוספת שלוחה</button>
                 </div>
+                {% if centrex_licenses > 100 %}<p role="alert">ניתן לשמור עד 100 שלוחות במרכזייה.</p>{% endif %}
                 <div class="pbx-lines" data-extension-list></div>
                 <template id="extension-inputs">
                   <div class="extension-inputs">

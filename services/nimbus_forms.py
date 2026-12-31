@@ -324,6 +324,17 @@ def sku_key(item):
     return str(item.get("sku") or "").strip().upper()
 
 
+def centrex_licenses(card):
+    total = 0
+    for item in card.get("items") or []:
+        if sku_key(item) != "HOT-000007":
+            continue
+        quantity = str(item.get("quantity") or 0).strip()
+        if re.fullmatch(r"[0-9]{1,9}(?:\.0+)?", quantity):
+            total += int(quantity.split(".", 1)[0])
+    return total
+
+
 def recording_export_sku(item):
     # Saved snapshots can predate additions to the studio catalog.
     key = sku_key(item)

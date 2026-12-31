@@ -517,13 +517,24 @@
     setTime();
     const domain = form.elements.domain;
     const username = form.elements.username;
+    const password = form.elements.password;
+    const firstNumber = form.dataset.leading.split(/[–—]|\s+-\s+|-(?=0\d{7,})/, 1)[0].replace(/[\s()-]/g, "");
     let suggested = "";
+    let passwordEdited = false;
+    password.addEventListener("input", () => { passwordEdited = true; });
     function suggestLogin() {
+      const value = domain.value.trim();
+      if (!passwordEdited) {
+        password.value = value && /^\+?[0-9]{3,15}$/.test(firstNumber) ? "Aa@" + firstNumber : "";
+      }
       if (username.value && username.value !== suggested) return;
-      suggested = domain.value.trim() ? "cdruser@" + domain.value.trim() + ".nimbusip.com" : "";
+      suggested = value ? "cdruser@" + value + ".nimbusip.com" : "";
       username.value = suggested;
     }
     domain.addEventListener("input", suggestLogin);
+    window.addEventListener("pageshow", event => {
+      if (event.persisted && !password.value) suggestLogin();
+    });
     suggestLogin();
     function syncButtons() {
       add.disabled = list.children.length >= 100;
@@ -533,11 +544,12 @@
       const row = byId("extension-inputs").content.firstElementChild.cloneNode(true);
       row.querySelector("button").addEventListener("click", () => { row.remove(); syncButtons(); });
       list.append(row);
-      syncButtons();
       if (focus) row.querySelector("input").focus();
     }
-    appendLine(false);
-    add.addEventListener("click", () => appendLine(true));
+    const initialRows = Math.min(100, Number(form.dataset.licenses) || 1);
+    for (let i = 0; i < initialRows; i++) appendLine(false);
+    syncButtons();
+    add.addEventListener("click", () => { appendLine(true); syncButtons(); });
     window.addEventListener("pagehide", () => {
       for (const input of form.querySelectorAll('[type="password"]')) input.value = "";
     });

@@ -8603,6 +8603,7 @@ def nimbus_360_customer(order_number):
         pbx=pbx, pbx_enabled=pbx_enabled, pbx_error=pbx_error, pbx_can_reveal=may_view_pbx_passwords(),
         pbx_can_view_extension=may_view_pbx_extension(),
         pbx_can_create=bool(domain_edit_url and shared_pbx_enabled() and card.get("order_id")),
+        centrex_licenses=nimbus_forms.centrex_licenses(card) if card and not pbx else 0,
         pbx_creator=manual_pbx_creator(),
         business_previous={key: card.get(key) for key in (
             "phone_range", "phone_range_start", "discrete_phone_numbers", "contact_name", "phone"

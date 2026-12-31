@@ -47,6 +47,18 @@ class CustomerEdits(TestCase):
     def save(self, **extra):
         return self.client.post(self.path + "/pbx/manual", headers=self.origin, json={**self.data, **extra})
 
+    def test_centrex_defaults(self):
+        self.card.update(domain_number="6769", phone_range_start="0772354270",
+                         phone_range="0772354270 – 0772354279", items=[
+                             dict(sku="HOT-000007", quantity="2.00"),
+                             dict(sku="hot-000007", quantity=1),
+                             dict(sku="HOT-000050", quantity=12)])
+        html = self.client.get(self.path).get_data(as_text=True)
+        self.assertIn('data-licenses="3" data-leading="0772354270"', html)
+        self.assertIn('name="domain" value="6769"', html)
+        self.assertNotIn("Aa@0772354270", html)
+        self.assertEqual(app.nimbus_forms.centrex_licenses({"items": []}), 0)
+
     def test_manual(self):
         html = self.client.get(self.path).get_data(as_text=True)
         self.assertIn('id="manual-pbx"', html)
